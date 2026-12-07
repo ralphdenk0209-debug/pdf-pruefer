@@ -4,8 +4,13 @@ Kleines Windows-/Mac-Programm: liest die Tabelle einer PDF (z. B. Rohstoffabrech
 
 ## Herunterladen
 
-**[PDF-Pruefer.zip](https://github.com/ralphdenk0209-debug/pdf-pruefer/raw/main/PDF-Pruefer.zip)** laden → entpacken → `Start (Windows).bat` doppelklicken.
-Beim ersten Start richtet es sich 1–2 Minuten ein (Python und Internet nötig). Anleitung: `Anleitung für Sandra.txt`.
+**Einfach (ohne Python):** [PDF-Pruefer-Windows.zip](https://github.com/ralphdenk0209-debug/pdf-pruefer/releases/download/aktuell/PDF-Pruefer-Windows.zip) laden → entpacken → `PDF-Pruefer.exe` doppelklicken.
+Beim ersten Mal ggf. „Weitere Informationen“ → „Trotzdem ausführen“ klicken.
+
+**Mit Python:** [PDF-Pruefer.zip](https://github.com/ralphdenk0209-debug/pdf-pruefer/raw/main/PDF-Pruefer.zip) laden → entpacken → `Start (Windows).bat` doppelklicken.
+Beim ersten Start richtet es sich 1–2 Minuten ein (Internet nötig). Anleitung: `Anleitung für Sandra.txt`.
+
+Beides wird bei jeder Änderung automatisch auf Windows getestet.
 
 ## Was geprüft wird
 

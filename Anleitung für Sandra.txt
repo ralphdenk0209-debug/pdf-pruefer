@@ -8,13 +8,21 @@ Was das Programm macht
 - Wenn du möchtest, öffnet der Knopf „E-Mail-Entwurf öffnen“ eine E-Mail mit allen Auffälligkeiten
   und der markierten PDF im Anhang. Gesendet wird NICHTS. Du liest den Entwurf und sendest selbst.
 
-Einmal einrichten
+Einmal einrichten – Weg A (empfohlen, ohne Python)
+1) Herunterladen: https://github.com/ralphdenk0209-debug/pdf-pruefer/releases/download/aktuell/PDF-Pruefer-Windows.zip
+2) ZIP entpacken (Rechtsklick > „Alle extrahieren“), z. B. nach „Dokumente“.
+3) „PDF-Pruefer.exe“ doppelt anklicken.
+   Kommt „Der Computer wurde durch Windows geschützt“: auf „Weitere Informationen“
+   und dann „Trotzdem ausführen“ klicken. Das kommt nur beim ersten Mal.
+   Tipp: Rechtsklick auf die .exe > „Senden an“ > „Desktop (Verknüpfung erstellen)“.
+
+Einmal einrichten – Weg B (mit Python)
 1) Den Ordner „PDF-Prüfer“ irgendwo hinlegen, z. B. in „Dokumente“.
 2) Falls noch nicht da: Python installieren von https://www.python.org/downloads/
    WICHTIG: Beim Installieren unten den Haken „Add python.exe to PATH“ setzen.
 3) „Start (Windows).bat“ doppelt anklicken. Beim ersten Mal richtet es sich 1–2 Minuten ein
    (Internet nötig). Ab dann startet es sofort.
-   Tipp: Rechtsklick auf die Datei > „Senden an“ > „Desktop (Verknüpfung erstellen)“.
+   Geht etwas schief, steht der Grund in „einrichtung.log“ im selben Ordner.
 
 Jeden Tag
 1) Programm starten.

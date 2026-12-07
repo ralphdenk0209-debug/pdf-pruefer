@@ -31,7 +31,8 @@ try:
 except ImportError:  # ältere Versionen
     import fitz as pymupdf
 
-HIER = Path(__file__).resolve().parent
+# Als .exe (PyInstaller) liegt alles neben der .exe, sonst neben dieser Datei
+HIER = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 EINSTELLUNGEN = HIER / "einstellungen.ini"
 MERKER = Path.home() / ".pdf_pruefer_zuletzt.json"
 LOG = Path.home() / "pdf_pruefer_fehler.log"
@@ -896,6 +897,15 @@ def fenster():
 
 def main():
     a = sys.argv[1:]
+    if "--ausgabe" in a:  # Ergebnis in eine Datei schreiben (für Tests der .exe)
+        sys.stdout = open(a[a.index("--ausgabe") + 1], "w", encoding="utf-8")
+    elif sys.stdout is None:  # .exe ohne Konsole
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    else:
+        try:
+            sys.stdout.reconfigure(errors="replace")
+        except Exception:
+            pass
     if "--datei" in a or "--ordner" in a:
         einst = Einstellungen()
         if "--datei" in a:

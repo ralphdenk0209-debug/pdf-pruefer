@@ -1,0 +1,73 @@
+name: Windows testen und PDF-Pruefer.exe bauen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Startdatei testen (Ordner mit Leerzeichen und Umlaut, kaputte Python-Verweise)
+        shell: pwsh
+        run: |
+          # Falschen Nutzerpfad nachstellen: Python-Eintrag und python-Befehl zeigen ins Leere
+          $reg = "HKCU:\Software\Python\PythonCore\3.99\InstallPath"
+          New-Item -Path $reg -Force | Out-Null
+          Set-ItemProperty -Path $reg -Name "(default)" -Value "C:\Users\falscher-nutzer\AppData\Local\Programs\Python\Python399\"
+          Set-ItemProperty -Path $reg -Name "ExecutablePath" -Value "C:\Users\falscher-nutzer\AppData\Local\Programs\Python\Python399\python.exe"
+          New-Item -ItemType Directory -Force "C:\kaputt" | Out-Null
+          Set-Content "C:\kaputt\python.cmd" '@"C:\Users\falscher-nutzer\AppData\Local\Programs\Python\Python399\python.exe" %*'
+          $env:PATH = "C:\kaputt;" + $env:PATH
+
+          $ziel = "C:\Test Ordner Ä\PDF-Prüfer"
+          New-Item -ItemType Directory -Force $ziel | Out-Null
+          Copy-Item -Recurse -Force -Path (Get-ChildItem -Exclude .git,.github).FullName -Destination $ziel
+          $env:NUR_EINRICHTEN = "1"
+          $p = Start-Process -FilePath "$ziel\Start (Windows).bat" -Wait -PassThru -NoNewWindow
+          Get-Content "$ziel\einrichtung.log"
+          if (-not (Test-Path "$ziel\umgebung\fertig.txt")) { Write-Error "Einrichtung fehlgeschlagen (Code $($p.ExitCode))"; exit 1 }
+
+          $aus = "$env:RUNNER_TEMP\bat.txt"
+          & "$ziel\umgebung\Scripts\python.exe" "$ziel\pdf_pruefer.py" --datei "$ziel\Beispiel\Beispiel-Rohstoffabrechnung (4 Auffälligkeiten).pdf" --kein-entwurf --ausgabe $aus
+          Get-Content $aus -Encoding utf8
+          if (-not (Select-String -Path $aus -Pattern "Auffällig \(4\)" -Encoding utf8)) { Write-Error "Prüfung liefert nicht 4 Auffälligkeiten"; exit 1 }
+
+      - name: PDF-Pruefer.exe bauen
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -q pymupdf pyinstaller
+          pyinstaller --noconfirm --onefile --windowed --name PDF-Pruefer pdf_pruefer.py
+
+      - name: PDF-Pruefer.exe testen
+        shell: pwsh
+        run: |
+          $pak = "$env:RUNNER_TEMP\paket\PDF-Prüfer"
+          New-Item -ItemType Directory -Force "$pak\Beispiel" | Out-Null
+          Copy-Item "dist\PDF-Pruefer.exe", "einstellungen.ini", "Anleitung für Sandra.txt" -Destination $pak
+          Copy-Item "Beispiel\*.pdf" -Destination "$pak\Beispiel"
+          $aus = "$env:RUNNER_TEMP\exe.txt"
+          $argumente = @("--datei", "`"$pak\Beispiel\Beispiel-Rohstoffabrechnung (4 Auffälligkeiten).pdf`"", "--kein-entwurf", "--ausgabe", "`"$aus`"")
+          $p = Start-Process -FilePath "$pak\PDF-Pruefer.exe" -ArgumentList $argumente -Wait -PassThru
+          Get-Content $aus -Encoding utf8
+          if (-not (Select-String -Path $aus -Pattern "Auffällig \(4\)" -Encoding utf8)) { Write-Error "Die .exe liefert nicht 4 Auffälligkeiten"; exit 1 }
+          Remove-Item -Recurse -Force "$pak\Beispiel\geprüft"
+
+      - name: Download bereitstellen (Release „aktuell“)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python .github\paket.py "$env:RUNNER_TEMP\paket" PDF-Pruefer-Windows.zip
+          gh release delete aktuell --yes --cleanup-tag 2>$null
+          gh release create aktuell PDF-Pruefer-Windows.zip --title "PDF-Prüfer für Windows (aktuell)" --notes "PDF-Pruefer.exe – läuft ohne Python. ZIP laden, entpacken, PDF-Pruefer.exe doppelklicken. Automatisch gebaut und auf Windows getestet (Stand $((Get-Date).ToString('dd.MM.yyyy HH:mm')))."
