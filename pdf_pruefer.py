@@ -379,7 +379,7 @@ def _seite_nach_position(seite, einst):
                 break
     return {"seite": seite.number + 1, "kopf": kopf, "zeilen": daten,
             "lieferant": lieferant, "produkt": produkt, "gesamt": gesamt,
-            "kopfzeilen": [z["text"] for z in kopfzeilen]}
+            "kopfzeilen": [z["text"] for z in zeilen if not z["quer"] and z["r"].y1 < oben]}
 
 
 EINHEIT = re.compile(r"^(€|%|EUR)$", re.I)
@@ -521,7 +521,7 @@ def pruefen(pdf_pfad, einst):
         if t.get("lieferant"):
             raus = any(passt(k) for k in t.get("kopfzeilen", []))
         if raus:
-            n = re.sub(r"\s+", " ", t.get("lieferant") or "(Folgeseite)")
+            n = re.sub(r"\s+", " ", re.sub(r"^Seite \d+ – ", "", gruppe(t)))
             ausgelassen[n] = ausgelassen.get(n, 0) + 1
         else:
             bleiben.append(t)

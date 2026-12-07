@@ -481,7 +481,8 @@ function seiteAuswerten(roh, nr, einst) {
       }
     }
   }
-  return { seite: nr, kopf, zeilen: daten, lieferant, produkt, gesamt, kopfzeilen: kz.map(z => z.text) };
+  return { seite: nr, kopf, zeilen: daten, lieferant, produkt, gesamt,
+           kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 < oben).map(z => z.text) };
 }
 
 function bezeichnung(kopf, zellen) {
@@ -515,7 +516,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   let raus = false;
   for (const t of [...tabellen]) {
     if (t.lieferant) raus = t.kopfzeilen.some(passt);
-    if (raus) { ausgelassen.set(t.lieferant || "(Folgeseite)", (ausgelassen.get(t.lieferant || "(Folgeseite)") || 0) + 1); tabellen.splice(tabellen.indexOf(t), 1); }
+    if (raus) { const n = gruppe(t).replace(/^Seite \d+ – /, ""); ausgelassen.set(n, (ausgelassen.get(n) || 0) + 1); tabellen.splice(tabellen.indexOf(t), 1); }
   }
   const abw = [], hinweise = [...einst.regelFehler];
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
