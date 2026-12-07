@@ -135,8 +135,11 @@ markierte_pdf_anhaengen = ja
 # Platzhalter zusätzlich: {lieferant} = Lieferant mit Produkt, {seite} = Seite in der PDF
 betreff_zeile = Rückfrage {lieferant} (Seite {seite})
 einleitung_zeile = bei der Prüfung der Datei „{datei}“ ist mir bei {lieferant} folgendes aufgefallen:
-# mailto = Outlook bzw. Standard-Mailprogramm am PC, outlook-web = Outlook im Browser (Microsoft 365)
-browser_mail = mailto
+# outlook     = Entwurfsdatei mit Bild der PDF-Seite; anklicken, dann öffnet Outlook (am PC) den Entwurf
+# mailto      = Standard-Mailprogramm, nur Text; Bild liegt in der Zwischenablage (Strg+V)
+# outlook-web = Outlook im Browser (Microsoft 365); Bild liegt in der Zwischenablage (Strg+V)
+# (Ralph, 07.12.2026: Outlook am PC, Bild der Seite soll in die E-Mail)
+browser_mail = outlook
 
 
 [Lieferant]
@@ -271,7 +274,7 @@ function einstellungenLaden() {
     schluss: e.schluss || "Bitte prüfen und korrigieren.\\n\\nViele Grüße",
     betreffZeile: e.betreff_zeile || "Rückfrage {lieferant} (Seite {seite})",
     einleitungZeile: e.einleitung_zeile || "bei der Prüfung der Datei „{datei}“ ist mir bei {lieferant} folgendes aufgefallen:",
-    browserMail: (e.browser_mail || "mailto").trim().toLowerCase(),
+    browserMail: (e.browser_mail || "outlook").trim().toLowerCase(),
     auszSpalte: (l.auszahlung_spalte ?? "Auszahlung").trim(),
     auszGrenze: l.auszahlung_grenze ? zahl(l.auszahlung_grenze) : null,
     auszFaktor: (l.unplausibel_ab_faktor ?? "3") ? zahl(l.unplausibel_ab_faktor ?? "3") : null,
@@ -931,13 +934,60 @@ $("btnKopieren").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst);
   $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
 };
+// Bild der PDF-Seite, nur dieser Fund markiert (für den Entwurf)
+async function seitenbild(erg, a) {
+  const page = await erg.doc.getPage(a.seite), skala = 1.6, vp = page.getViewport({ scale: skala });
+  const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+  const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const ansehen = a.art === "ansehen";
+  for (const b of a.stellen) {   // gelbes Band über die ganze Zeile, damit die Stelle sofort auffällt
+    if (!b) continue;
+    ctx.fillStyle = "rgba(255,230,0,.30)";
+    ctx.fillRect(10 * skala, (b.y0 - 2) * skala, c.width - 20 * skala, (b.y1 - b.y0 + 4) * skala);
+  }
+  for (const b of a.stellen) {
+    if (!b) continue;
+    ctx.fillStyle = ansehen ? "rgba(255,200,90,.35)" : "rgba(255,90,90,.30)";
+    ctx.strokeStyle = ansehen ? "#e07b00" : "#c62828"; ctx.lineWidth = 4;
+    const x = (b.x0 - 2) * skala, y = (b.y0 - 1.5) * skala, w = (b.x1 - b.x0 + 4) * skala, hh = (b.y1 - b.y0 + 3) * skala;
+    ctx.fillRect(x, y, w, hh); ctx.strokeRect(x, y, w, hh);
+  }
+  return await new Promise(r => c.toBlob(r, "image/png"));
+}
+const b64Bytes = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64Text = t => b64Bytes(new TextEncoder().encode(t));
+const zeilen76 = s => s.replace(/.{1,76}/g, "$&\r\n");
+// Entwurfsdatei (.eml): Outlook am PC öffnet sie wegen „X-Unsent: 1“ als neuen, sendbaren Entwurf
+function emlBauen(e, betreff, text, png, bildName) {
+  const grenze = "----=_PDFPruefer_" + Date.now();
+  const html = `<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt">` +
+    esc(text).replace(/\n/g, "<br>\n") + `<br><br><img src="cid:seitenbild" alt="${esc(bildName)}" width="1000"></body></html>`;
+  const kopf = ["X-Unsent: 1"];
+  if (e.empfaenger) kopf.push("To: " + e.empfaenger.replace(/;/g, ","));
+  if (e.kopie) kopf.push("Cc: " + e.kopie.replace(/;/g, ","));
+  kopf.push(`Subject: =?UTF-8?B?${b64Text(betreff)}?=`, "MIME-Version: 1.0", `Content-Type: multipart/related; boundary="${grenze}"`);
+  return [...kopf, "", `--${grenze}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "",
+    zeilen76(b64Text(html)), `--${grenze}`, `Content-Type: image/png; name="${bildName}"`, "Content-Transfer-Encoding: base64",
+    "Content-ID: <seitenbild>", `Content-Disposition: inline; filename="${bildName}"`, "", zeilen76(b64Bytes(png)), `--${grenze}--`, ""].join("\r\n");
+}
 $("ergebnis").addEventListener("click", async ev => {
   const b = ev.target.closest("button.entwurf"); if (!b || !zustand.erg) return;
   const a = zustand.erg.abweichungen[+b.dataset.nr]; if (!a) return;
-  const [betreff, text] = mailTextZeile(zustand.erg, zustand.einst, a);
-  await kopieren(text);
-  entwurfOeffnen(zustand.einst, betreff, text);
-  $("aktionInfo").textContent = `Entwurf zu „${a.name === "Gesamt" ? "Auszahlung gesamt" : a.name}“ geöffnet (Text auch in der Zwischenablage).`;
+  const e = zustand.einst, wer = a.name === "Gesamt" ? "Auszahlung gesamt" : a.name;
+  const [betreff, text] = mailTextZeile(zustand.erg, e, a);
+  const bild = seitenbild(zustand.erg, a);
+  if (e.browserMail === "outlook" || e.browserMail === "eml") {
+    const png = new Uint8Array(await (await bild).arrayBuffer());
+    const sauber = s => s.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    herunterladen(emlBauen(e, betreff, text, png, `Seite ${a.seite}.png`), sauber(`Entwurf Seite ${a.seite} – ${wer}`) + ".eml", "message/rfc822");
+    $("aktionInfo").textContent = `Entwurf zu „${wer}“ ist geladen: unten bzw. oben rechts im Browser die Datei anklicken, Outlook öffnet den Entwurf mit Bild der Seite.`;
+  } else {
+    let bildKopiert = false;
+    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": bild })]); bildKopiert = true; } catch (ex) { await kopieren(text); }
+    entwurfOeffnen(e, betreff, text);
+    $("aktionInfo").textContent = `Entwurf zu „${wer}“ geöffnet.` + (bildKopiert ? " Das Bild der Seite liegt in der Zwischenablage: im Entwurf unter den Text klicken und Strg+V drücken." : "");
+  }
 });
 $("btnMail").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst), e = zustand.einst;
