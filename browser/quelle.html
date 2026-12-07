@@ -36,6 +36,10 @@
   .seitenbild { margin: 14px 0; }
   .seitenbild canvas { max-width: 100%; border: 1px solid var(--linie); border-radius: 6px; background: #fff; }
   pre { white-space: pre-wrap; font-size: 12.5px; color: var(--grau); }
+  #kontrolle table { border-collapse: collapse; font-size: 13px; }
+  #kontrolle td, #kontrolle th { border: 1px solid #ccc; padding: 2px 8px; text-align: left; }
+  #kontrolle th { background: #f3f3f3; }
+  #kontrolle tr.regel td { background: #fff4c2; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -65,6 +69,10 @@
     </div>
     <p id="aktionInfo" class="klein"></p>
     <div id="seitenbilder"></div>
+    <details id="kontrolleBox"><summary>Spaltenkontrolle: steht jeder Wert unter dem richtigen Kopf?</summary>
+      <p class="klein">Links der Spaltenkopf aus der PDF, rechts die ersten Werte, die das Programm darunter gelesen hat. Passt etwas nicht, bitte ein Foto davon an Ralph schicken.</p>
+      <div id="kontrolle"></div>
+    </details>
     <details><summary>Erkannte Spalten (für Ralph)</summary><pre id="spalten"></pre></details>
   </section>
 
@@ -262,7 +270,7 @@ async function seiteRoh(page) {
     const p = [[m[4], m[5]], [m[4] + dx * w, m[5] + dy * w]];
     const pts = [...p, ...p.map(([x, y]) => [x + ux, y + uy]), ...p.map(([x, y]) => [x - ux * 0.22, y - uy * 0.22])];
     const r = R(Math.min(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[0])), Math.max(...pts.map(q => q[1])));
-    teile.push({ str: it.str, r, h, quer: Math.abs(dx) < 0.5, x: m[4], y: m[5], w });
+    teile.push({ str: it.str, r, h, quer: Math.abs(dx) < 0.5, x: m[4], y: m[5], w, auf: dy < 0 });
   }
   // waagrechte Zeilen bauen (Teile auf gleicher Grundlinie, kleiner Abstand)
   const waag = teile.filter(t => !t.quer).sort((a, b) => a.y - b.y || a.x - b.x);
@@ -273,7 +281,23 @@ async function seiteRoh(page) {
     else zeilen.push({ text: t.str, r: { ...t.r }, quer: false, y: t.y });
   }
   for (const z of zeilen) z.text = z.text.replace(/\s+/g, " ").trim();
-  for (const t of teile.filter(t => t.quer)) zeilen.push({ text: t.str.trim(), r: t.r, quer: true });
+  // hochkant: Stücke, die genau übereinander stehen (z. B. einzeln gesetzte Buchstaben), zu Zeilen verbinden
+  const hochZ = [];
+  for (const t of teile.filter(t => t.quer).sort((a, b) => (a.r.x0 + a.r.x1) - (b.r.x0 + b.r.x1))) {
+    const cx = (t.r.x0 + t.r.x1) / 2, br = breite(t.r) || t.h;
+    const z = hochZ.find(z => Math.abs(z.cx - cx) < 0.3 * br && t.r.y0 - z.r.y1 < 0.6 * t.h && z.r.y0 - t.r.y1 < 0.6 * t.h);
+    if (z) { z.teile.push(t); z.r = vereinige(z.r, t.r); }
+    else hochZ.push({ cx, r: { ...t.r }, teile: [t] });
+  }
+  for (const z of hochZ) {
+    const tl = z.teile.sort((a, b) => (a.auf ? b.r.y1 - a.r.y1 : a.r.y0 - b.r.y0));
+    let text = "";
+    for (let k = 0; k < tl.length; k++) {
+      const gap = k ? (tl[k].auf ? tl[k - 1].r.y0 - tl[k].r.y1 : tl[k].r.y0 - tl[k - 1].r.y1) : 0;
+      text += (k && gap > 0.15 * tl[k].h ? " " : "") + tl[k].str;
+    }
+    zeilen.push({ text: text.replace(/\s+/g, " ").trim(), r: z.r, quer: true });
+  }
   // Wörter (für die Datenzeilen)
   const woerter = [];
   for (const t of waag) {
@@ -282,6 +306,15 @@ async function seiteRoh(page) {
     while ((m = re.exec(s))) {
       const x0 = t.x + m.index * cw, x1 = t.x + (m.index + m[0].length) * cw;
       woerter.push({ x0, y0: t.r.y0, x1, y1: t.r.y1, t: m[0] });
+    }
+  }
+  // Bruchstücke, die ohne Abstand aneinander stehen (einzeln gesetzte Zeichen), zu einem Wort verbinden
+  woerter.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  for (let k = woerter.length - 1; k > 0; k--) {
+    const a = woerter[k - 1], b = woerter[k], h = a.y1 - a.y0;
+    if (Math.abs(a.y0 - b.y0) < 0.3 * h && b.x0 - a.x1 < 0.12 * h && b.x0 - a.x1 > -0.3 * h) {
+      a.t += b.t; a.x1 = Math.max(a.x1, b.x1); a.y0 = Math.min(a.y0, b.y0); a.y1 = Math.max(a.y1, b.y1);
+      woerter.splice(k, 1);
     }
   }
   // lange waagrechte Linien (Kopf-Oberkante)
@@ -323,40 +356,55 @@ function spalteFinden(kopf, name) {
   return t.length === 1 ? t[0] : null;
 }
 
-function datenspalten(reihen, mitten) {
-  const einheit = /^(€|%|EUR)$/i;
-  const ws = reihen.flatMap(r => r.w).filter(w => !einheit.test(w.t)).sort((a, b) => a.x0 - b.x0);
+const EINHEIT = /^(€|%|EUR)$/i;
+// Werte, die über alle Zeilen untereinander stehen (sich waagrecht überlappen), bilden eine Datenspalte.
+function wertGruppen(reihen) {
+  const ws = reihen.flatMap(r => r.w).filter(w => !EINHEIT.test(w.t)).sort((a, b) => a.x0 - b.x0);
   const gruppen = [];
   for (const w of ws) {
     const g = gruppen[gruppen.length - 1];
     if (g && w.x0 <= g.x1 - 0.3) g.x1 = Math.max(g.x1, w.x1);
     else gruppen.push({ x0: w.x0, x1: w.x1 });
   }
+  return gruppen;
+}
+// Datenspalten den Köpfen zuordnen: Reihenfolge bleibt, Kopf und Werte sollen sich waagrecht
+// überdecken (Abstand 0). Kein pauschaler Versatz mehr, damit nichts um ganze Spalten springt.
+function datenspalten(gruppen, spalten) {
+  const n = gruppen.length, m = spalten.length;
   const mg = gruppen.map(g => (g.x0 + g.x1) / 2);
-  const n = gruppen.length, m = mitten.length;
+  const naechste = wx => spalten.reduce((b, c, k) => (Math.abs(c.cx - wx) < Math.abs(spalten[b].cx - wx) ? k : b), 0);
   let zuordnung = null;
-  if (n > 0 && n <= m) {
-    const zuordnen = (versatz) => {
-      const K = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
-      const W = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(false));
-      for (let j = 0; j <= m; j++) K[0][j] = 0;
-      for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
-        const nehmen = K[i - 1][j - 1] + Math.abs(mg[i - 1] - mitten[j - 1] - versatz);
-        if (nehmen <= K[i][j - 1]) { K[i][j] = nehmen; W[i][j] = true; } else K[i][j] = K[i][j - 1];
+  if (n > 0 && m > 0) {
+    // Stehen die Werte alle etwas versetzt zu den Köpfen (z. B. rechtsbündig), diesen Versatz
+    // schätzen: Median der Abstände zum nächsten Kopf, höchstens eine halbe Spaltenbreite.
+    const med = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+    const ab = mg.map(x => { const k = naechste(x); return x - spalten[k].cx; });
+    const teil = med(spalten.slice(1).map((s, j) => s.cx - spalten[j].cx).filter(d => d > 0.5));
+    const v = Math.max(-0.45 * teil, Math.min(0.45 * teil, med(ab)));
+    const c = (i, j) => { const s = spalten[j].r, g = gruppen[i]; return Math.max(0, s.x0 - (g.x1 - v), (g.x0 - v) - s.x1) + 0.05 * Math.abs(mg[i] - v - spalten[j].cx); };
+    const TEILEN = 4;   // Strafe, wenn sich zwei Datenspalten einen Kopf teilen müssen
+    const D = [], V = [];
+    D[0] = spalten.map((_, j) => c(0, j)); V[0] = spalten.map(() => -1);
+    for (let i = 1; i < n; i++) {
+      D[i] = new Array(m); V[i] = new Array(m);
+      let best = Infinity, bj = -1;
+      for (let j = 0; j < m; j++) {
+        let w = best, wj = bj;
+        if (D[i - 1][j] + TEILEN < w) { w = D[i - 1][j] + TEILEN; wj = j; }
+        D[i][j] = w + c(i, j); V[i][j] = wj;
+        if (D[i - 1][j] < best) { best = D[i - 1][j]; bj = j; }
       }
-      const z = new Array(n).fill(0); let i = n, j = m;
-      while (i > 0) { if (W[i][j]) { z[i - 1] = j - 1; i--; } j--; }
-      return [K[n][m], z];
-    };
-    let best = null;
-    for (let v = -30; v <= 30; v++) { const r = zuordnen(v / 2); if (!best || r[0] < best[0]) best = r; }
-    zuordnung = best[1];
+    }
+    zuordnung = new Array(n);
+    let j = D[n - 1].reduce((b, v, k) => (v < D[n - 1][b] ? k : b), 0);
+    for (let i = n - 1; i >= 0; i--) { zuordnung[i] = j; j = V[i][j]; }
   }
   return (w) => {
     const wx = (w.x0 + w.x1) / 2;
-    if (!zuordnung) return mitten.reduce((b, c, k) => (Math.abs(c - wx) < Math.abs(mitten[b] - wx) ? k : b), 0);
+    if (!zuordnung) return naechste(wx);
     let k;
-    if (einheit.test(w.t)) { const l = gruppen.map((g, i) => (g.x1 <= w.x0 + 0.5 ? i : -1)).filter(i => i >= 0); k = l.length ? l[l.length - 1] : 0; }
+    if (EINHEIT.test(w.t)) { const l = gruppen.map((g, i) => (g.x1 <= w.x0 + 0.5 ? i : -1)).filter(i => i >= 0); k = l.length ? l[l.length - 1] : 0; }
     else {
       k = gruppen.findIndex(g => g.x0 - 0.5 <= wx && wx <= g.x1 + 0.5);
       if (k < 0) k = mg.reduce((b, c, i) => (Math.abs(c - wx) < Math.abs(mg[b] - wx) ? i : b), 0);
@@ -370,24 +418,6 @@ function seiteAuswerten(roh, nr, einst) {
   const hoch = zeilen.filter(z => z.quer);
   if (hoch.length < 3) return null;
   const oben = Math.min(...hoch.map(z => z.r.y0)), unten = Math.max(...hoch.map(z => z.r.y1));
-  const spalten = [];
-  for (const z of [...hoch].sort((a, b) => a.r.x0 - b.r.x0)) {
-    const cx = (z.r.x0 + z.r.x1) / 2, br = breite(z.r), s = spalten[spalten.length - 1];
-    if (s && s.hoch && Math.abs(cx - s.cx) < 1.4 * br) { s.text += " " + z.text; s.r = vereinige(s.r, z.r); s.cx = (s.r.x0 + s.r.x1) / 2; }
-    else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: true });
-  }
-  const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
-  const kopfOben = ueber.length ? Math.max(...ueber) : oben - 30;
-  const waag = zeilen.filter(z => !z.quer && z.r.y0 >= kopfOben - 1 && z.r.y1 <= unten + 1).sort((a, b) => a.r.y0 - b.r.y0);
-  for (const z of waag) {
-    const cx = (z.r.x0 + z.r.x1) / 2;
-    const s = spalten.find(s => !s.hoch && s.r.x0 - 2 <= cx && cx <= s.r.x1 + 2);
-    if (s) { s.text += " " + z.text; s.r = vereinige(s.r, z.r); }
-    else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: false });
-  }
-  spalten.sort((a, b) => a.cx - b.cx);
-  const kopf = spalten.map(s => s.text), mitten = spalten.map(s => s.cx);
-
   let ende = Infinity;
   if (einst.stoppwort) {
     const st = zeilen.filter(z => !z.quer && z.r.y0 > unten && schluessel(z.text).includes(schluessel(einst.stoppwort))).map(z => z.r.y0);
@@ -400,7 +430,31 @@ function seiteAuswerten(roh, nr, einst) {
     if (r && Math.abs(ym - r.ym) < h * 0.5) r.w.push(w); else reihen.push({ ym, w: [w] });
   }
   reihen = reihen.filter(r => /^\d{4,}$/.test(r.w.reduce((a, b) => (b.x0 < a.x0 ? b : a)).t));
-  const spalteVon = datenspalten(reihen, mitten);
+  const gruppen = wertGruppen(reihen);
+  const gruppeBei = x => gruppen.findIndex(g => g.x0 - 1 <= x && x <= g.x1 + 1);
+
+  // Spaltenköpfe hochkant: zwei Zeilen gehören nur dann zu einem Kopf (z. B. „E-Nr./ Ihre Nr.“),
+  // wenn sie dicht nebeneinander stehen UND darunter dieselbe Werte-Spalte steht.
+  const spalten = [];
+  for (const z of [...hoch].sort((a, b) => (a.r.x0 + a.r.x1) - (b.r.x0 + b.r.x1))) {
+    const cx = (z.r.x0 + z.r.x1) / 2, br = breite(z.r), s = spalten[spalten.length - 1], g = gruppeBei(cx);
+    if (s && s.hoch && Math.abs(cx - s.letzt) < 1.4 * br && g >= 0 && g === s.g) {
+      s.text += " " + z.text; s.r = vereinige(s.r, z.r); s.cx = (s.r.x0 + s.r.x1) / 2; s.letzt = cx;
+    } else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: true, g, letzt: cx });
+  }
+  const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
+  const kopfOben = ueber.length ? Math.max(...ueber) : oben - 30;
+  const waag = zeilen.filter(z => !z.quer && z.r.y0 >= kopfOben - 1 && z.r.y1 <= unten + 1).sort((a, b) => a.r.y0 - b.r.y0);
+  for (const z of waag) {
+    const cx = (z.r.x0 + z.r.x1) / 2;
+    const s = spalten.find(s => !s.hoch && s.r.x0 - 2 <= cx && cx <= s.r.x1 + 2);
+    if (s) { s.text += " " + z.text; s.r = vereinige(s.r, z.r); }
+    else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: false });
+  }
+  spalten.sort((a, b) => a.cx - b.cx);
+  for (const s of spalten) s.cx = (s.r.x0 + s.r.x1) / 2;
+  const kopf = spalten.map(s => s.text);
+  const spalteVon = datenspalten(gruppen, spalten);
   const daten = reihen.map((r, i) => {
     const zellen = kopf.map(() => ""), boxen = kopf.map(() => null);
     for (const w of [...r.w].sort((a, b) => a.x0 - b.x0)) {
@@ -524,7 +578,9 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   }
   const zahlen = o => (o.match(/\d+/g) || []).map(Number);
   abw.sort((a, b) => a.seite - b.seite || (a.name === "Gesamt") - (b.name === "Gesamt") || (zahlen(a.ort)[1] || 0) - (zahlen(b.ort)[1] || 0));
-  return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, seiten: doc.numPages,
+  const kontrolle = tabellen.length ? { seite: tabellen[0].seite, kopf: tabellen[0].kopf, zeilen: tabellen[0].zeilen.slice(0, 3).map(z => z.zellen),
+    regelSpalten: new Set(einst.regeln.flatMap(r => r.spalten.map(n => spalteFinden(tabellen[0].kopf, n))).filter(i => i !== null)) } : null;
+  return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, kontrolle, seiten: doc.numPages,
            lieferanten: new Set(tabellen.map(gruppe)).size, zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
 }
 
@@ -590,6 +646,10 @@ function zeigeErgebnis(erg) {
   if (erg.hinweise.length) h += `<details open><summary>Technische Hinweise</summary><ul>${erg.hinweise.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>`;
   $("ergebnis").innerHTML = h;
   $("spalten").textContent = erg.spalten.join("\n") || "(keine)";
+  const ko = erg.kontrolle;
+  $("kontrolle").innerHTML = !ko ? "<p>(keine Tabelle erkannt)</p>" :
+    `<p class="klein">Seite ${ko.seite}. Gelb = Spalten, die von den Prüfregeln benutzt werden.</p><table><tr><th>Spaltenkopf</th>${ko.zeilen.map((_, i) => `<th>Zeile ${i + 1}</th>`).join("")}</tr>` +
+    ko.kopf.map((k, j) => `<tr${ko.regelSpalten.has(j) ? ' class="regel"' : ""}><td>${esc(k)}</td>${ko.zeilen.map(z => `<td>${esc(z[j] || "")}</td>`).join("")}</tr>`).join("") + "</table>";
   const etwas = erg.abweichungen.length > 0;
   for (const b of ["btnMarkiert", "btnKopieren", "btnMail"]) $(b).disabled = !etwas;
   $("aktionInfo").textContent = "";

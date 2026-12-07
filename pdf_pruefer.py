@@ -246,13 +246,36 @@ def _generisch(namen):
 
 
 def _textzeilen(seite):
-    zeilen = []
+    zeilen, hoch = [], []
     for b in seite.get_text("dict")["blocks"]:
         for l in b.get("lines", []):
             t = "".join(s["text"] for s in l["spans"]).strip()
-            if t:
-                zeilen.append({"text": t, "r": pymupdf.Rect(l["bbox"]),
-                               "quer": abs(l["dir"][0]) < 0.5})
+            if not t:
+                continue
+            if abs(l["dir"][0]) < 0.5:
+                hoch.append({"text": t, "r": pymupdf.Rect(l["bbox"]), "auf": l["dir"][1] < 0,
+                             "h": max((s["size"] for s in l["spans"]), default=6)})
+            else:
+                zeilen.append({"text": t, "r": pymupdf.Rect(l["bbox"]), "quer": False})
+    # hochkant: Stücke genau übereinander (z. B. einzeln gesetzte Buchstaben) zu Zeilen verbinden
+    gruppen = []
+    for t in sorted(hoch, key=lambda t: t["r"].x0 + t["r"].x1):
+        cx, br = (t["r"].x0 + t["r"].x1) / 2, t["r"].width or t["h"]
+        g = next((g for g in gruppen if abs(g["cx"] - cx) < 0.3 * br
+                  and t["r"].y0 - g["r"].y1 < 0.6 * t["h"] and g["r"].y0 - t["r"].y1 < 0.6 * t["h"]), None)
+        if g:
+            g["teile"].append(t); g["r"] |= t["r"]
+        else:
+            gruppen.append({"cx": cx, "r": pymupdf.Rect(t["r"]), "teile": [t]})
+    for g in gruppen:
+        tl = sorted(g["teile"], key=lambda t: -t["r"].y1 if t["auf"] else t["r"].y0)
+        text = ""
+        for k, t in enumerate(tl):
+            if k:
+                gap = (tl[k - 1]["r"].y0 - t["r"].y1) if t["auf"] else (t["r"].y0 - tl[k - 1]["r"].y1)
+                text += " " if gap > 0.15 * t["h"] else ""
+            text += t["text"]
+        zeilen.append({"text": re.sub(r"\s+", " ", text).strip(), "r": g["r"], "quer": True})
     return zeilen
 
 
@@ -264,33 +287,6 @@ def _seite_nach_position(seite, einst):
     if len(hoch) < 3:
         return None
     oben, unten = min(z["r"].y0 for z in hoch), max(z["r"].y1 for z in hoch)
-    # Spaltenköpfe: hochkant (je Zeile eine Spalte) + waagrechte Köpfe im selben Band
-    spalten = []
-    for z in sorted(hoch, key=lambda z: z["r"].x0):
-        cx, br = (z["r"].x0 + z["r"].x1) / 2, z["r"].width
-        if spalten and spalten[-1]["hoch"] and abs(cx - spalten[-1]["cx"]) < 1.4 * br:
-            s = spalten[-1]  # zweite Zeile desselben Kopfs, z. B. „E-Nr./ Ihre Nr.“
-            s["text"] += " " + z["text"]; s["r"] |= z["r"]; s["cx"] = (s["r"].x0 + s["r"].x1) / 2
-        else:
-            spalten.append({"text": z["text"], "r": pymupdf.Rect(z["r"]), "cx": cx, "hoch": True})
-    # Oberkante des Kopfbereichs: lange waagrechte Linie über den Köpfen (sonst etwas Abstand)
-    linien = [it[1].y for d in seite.get_drawings() for it in d["items"]
-              if it[0] == "l" and abs(it[1].y - it[2].y) < 0.5 and abs(it[2].x - it[1].x) > seite.rect.width * 0.4]
-    linien += [d["rect"].y0 for d in seite.get_drawings()
-               if d["rect"].height < 2.5 and d["rect"].width > seite.rect.width * 0.4]
-    ueber = [y for y in linien if oben - 90 < y <= oben + 1]
-    kopf_oben = max(ueber) if ueber else oben - 30
-    waag = [z for z in zeilen if not z["quer"] and z["r"].y0 >= kopf_oben - 1 and z["r"].y1 <= unten + 1]
-    for z in sorted(waag, key=lambda z: z["r"].y0):
-        cx = (z["r"].x0 + z["r"].x1) / 2
-        s = next((s for s in spalten if not s["hoch"] and s["r"].x0 - 2 <= cx <= s["r"].x1 + 2), None)
-        if s:
-            s["text"] += " " + z["text"]; s["r"] |= z["r"]
-        else:
-            spalten.append({"text": z["text"], "r": pymupdf.Rect(z["r"]), "cx": cx, "hoch": False})
-    spalten.sort(key=lambda s: s["cx"])
-    kopf = [s["text"] for s in spalten]
-    mitten = [s["cx"] for s in spalten]
 
     # Ende der Tabelle: erste Zeile mit dem Stoppwort (z. B. „Durchschnittswerte“)
     ende = seite.rect.y1
@@ -314,7 +310,42 @@ def _seite_nach_position(seite, einst):
 
     # nur Zeilen, die links mit einer Nummer (E-Nr.) beginnen, sind Lieferungen
     reihen = [r for r in reihen if re.match(r"\d{4,}$", min(r["w"], key=lambda w: w[0])[4])]
-    spalte_von = _datenspalten(reihen, mitten)
+    gruppen = _wertgruppen(reihen)
+
+    def gruppe_bei(x):
+        return next((k for k, g in enumerate(gruppen) if g["x0"] - 1 <= x <= g["x1"] + 1), -1)
+
+    # Spaltenköpfe hochkant: zwei Zeilen gehören nur dann zu einem Kopf (z. B. „E-Nr./ Ihre Nr.“),
+    # wenn sie dicht nebeneinander stehen UND darunter dieselbe Werte-Spalte steht.
+    spalten = []
+    for z in sorted(hoch, key=lambda z: z["r"].x0 + z["r"].x1):
+        cx, br = (z["r"].x0 + z["r"].x1) / 2, z["r"].width
+        g = gruppe_bei(cx)
+        s = spalten[-1] if spalten else None
+        if s and s["hoch"] and abs(cx - s["letzt"]) < 1.4 * br and g >= 0 and g == s["g"]:
+            s["text"] += " " + z["text"]; s["r"] |= z["r"]; s["letzt"] = cx
+        else:
+            spalten.append({"text": z["text"], "r": pymupdf.Rect(z["r"]), "hoch": True, "g": g, "letzt": cx})
+    # Oberkante des Kopfbereichs: lange waagrechte Linie über den Köpfen (sonst etwas Abstand)
+    linien = [it[1].y for d in seite.get_drawings() for it in d["items"]
+              if it[0] == "l" and abs(it[1].y - it[2].y) < 0.5 and abs(it[2].x - it[1].x) > seite.rect.width * 0.4]
+    linien += [d["rect"].y0 for d in seite.get_drawings()
+               if d["rect"].height < 2.5 and d["rect"].width > seite.rect.width * 0.4]
+    ueber = [y for y in linien if oben - 90 < y <= oben + 1]
+    kopf_oben = max(ueber) if ueber else oben - 30
+    waag = [z for z in zeilen if not z["quer"] and z["r"].y0 >= kopf_oben - 1 and z["r"].y1 <= unten + 1]
+    for z in sorted(waag, key=lambda z: z["r"].y0):
+        cx = (z["r"].x0 + z["r"].x1) / 2
+        s = next((s for s in spalten if not s["hoch"] and s["r"].x0 - 2 <= cx <= s["r"].x1 + 2), None)
+        if s:
+            s["text"] += " " + z["text"]; s["r"] |= z["r"]
+        else:
+            spalten.append({"text": z["text"], "r": pymupdf.Rect(z["r"]), "hoch": False})
+    for s in spalten:
+        s["cx"] = (s["r"].x0 + s["r"].x1) / 2
+    spalten.sort(key=lambda s: s["cx"])
+    kopf = [s["text"] for s in spalten]
+    spalte_von = _datenspalten(gruppen, spalten)
     daten = []
     for r in reihen:
         zellen, boxen = [""] * len(kopf), [None] * len(kopf)
@@ -349,55 +380,70 @@ def _seite_nach_position(seite, einst):
             "lieferant": lieferant, "produkt": produkt, "gesamt": gesamt}
 
 
-def _datenspalten(reihen, mitten):
-    """Ordnet jedes Wort einer Spalte zu. Werte, die über alle Zeilen untereinander stehen
-    (sich waagrecht überlappen), bilden eine Datenspalte. Die Datenspalten werden der
-    Reihe nach den Spaltenköpfen zugeordnet (kleinster Abstand, Reihenfolge bleibt)."""
-    einheit = re.compile(r"^(€|%|EUR)$", re.I)
-    ws = sorted((w for r in reihen for w in r["w"] if not einheit.match(w[4])), key=lambda w: w[0])
+EINHEIT = re.compile(r"^(€|%|EUR)$", re.I)
+
+
+def _wertgruppen(reihen):
+    """Werte, die über alle Zeilen untereinander stehen (sich waagrecht überlappen), bilden eine Datenspalte."""
+    ws = sorted((w for r in reihen for w in r["w"] if not EINHEIT.match(w[4])), key=lambda w: w[0])
     gruppen = []
     for w in ws:
         if gruppen and w[0] <= gruppen[-1]["x1"] - 0.3:
-            gruppen[-1]["x1"] = max(gruppen[-1]["x1"], w[2]); gruppen[-1]["n"] += 1
+            gruppen[-1]["x1"] = max(gruppen[-1]["x1"], w[2])
         else:
-            gruppen.append({"x0": w[0], "x1": w[2], "n": 1})
-    mitte_g = [(g["x0"] + g["x1"]) / 2 for g in gruppen]
-    n, m = len(gruppen), len(mitten)
+            gruppen.append({"x0": w[0], "x1": w[2]})
+    return gruppen
+
+
+def _datenspalten(gruppen, spalten):
+    """Ordnet jede Datenspalte einem Kopf zu: Reihenfolge bleibt, Kopf und Werte sollen sich
+    waagrecht überdecken. Kein pauschaler Versatz, damit nichts um ganze Spalten springt."""
+    n, m = len(gruppen), len(spalten)
+    mg = [(g["x0"] + g["x1"]) / 2 for g in gruppen]
     zuordnung = None
-    if 0 < n <= m:
-        # Gruppe i -> Kopf j, streng steigend, Summe der Abstände minimal. Weil Werte oft
-        # etwas versetzt unter den Köpfen stehen, wird ein gleichmäßiger Versatz mitgesucht.
-        def zuordnen(versatz):
-            INF = float("inf")
-            kosten = [[INF] * (m + 1) for _ in range(n + 1)]
-            wahl = [[False] * (m + 1) for _ in range(n + 1)]
-            for j in range(m + 1):
-                kosten[0][j] = 0.0
-            for i in range(1, n + 1):
-                for j in range(1, m + 1):
-                    nehmen = kosten[i - 1][j - 1] + abs(mitte_g[i - 1] - mitten[j - 1] - versatz)
-                    if nehmen <= kosten[i][j - 1]:
-                        kosten[i][j], wahl[i][j] = nehmen, True
-                    else:
-                        kosten[i][j] = kosten[i][j - 1]
-            z, i, j = [0] * n, n, m
-            while i > 0:
-                if wahl[i][j]:
-                    z[i - 1] = j - 1; i -= 1
-                j -= 1
-            return kosten[n][m], z
-        zuordnung = min((zuordnen(v / 2) for v in range(-30, 31)), key=lambda x: x[0])[1]
+    if n and m:
+        # Stehen die Werte alle etwas versetzt zu den Köpfen (z. B. rechtsbündig), diesen Versatz
+        # schätzen: Median der Abstände zum nächsten Kopf, höchstens eine halbe Spaltenbreite.
+        def med(a):
+            a = sorted(a)
+            return a[len(a) // 2] if a else 0.0
+        ab = [x - min((s["cx"] for s in spalten), key=lambda c: abs(c - x)) for x in mg]
+        teil = med([spalten[j + 1]["cx"] - spalten[j]["cx"] for j in range(m - 1)
+                    if spalten[j + 1]["cx"] - spalten[j]["cx"] > 0.5])
+        vs = max(-0.45 * teil, min(0.45 * teil, med(ab)))
+
+        def c(i, j):
+            r, g = spalten[j]["r"], gruppen[i]
+            return max(0.0, r.x0 - (g["x1"] - vs), (g["x0"] - vs) - r.x1) + 0.05 * abs(mg[i] - vs - spalten[j]["cx"])
+        TEILEN = 4.0  # Strafe, wenn sich zwei Datenspalten einen Kopf teilen müssen
+        D = [[c(0, j) for j in range(m)]]
+        V = [[-1] * m]
+        for i in range(1, n):
+            d, v = [0.0] * m, [-1] * m
+            best, bj = float("inf"), -1
+            for j in range(m):
+                w, wj = best, bj
+                if D[i - 1][j] + TEILEN < w:
+                    w, wj = D[i - 1][j] + TEILEN, j
+                d[j], v[j] = w + c(i, j), wj
+                if D[i - 1][j] < best:
+                    best, bj = D[i - 1][j], j
+            D.append(d); V.append(v)
+        zuordnung = [0] * n
+        j = min(range(m), key=lambda k: D[n - 1][k])
+        for i in range(n - 1, -1, -1):
+            zuordnung[i] = j; j = V[i][j]
 
     def spalte_von(w):
         wx = (w[0] + w[2]) / 2
         if zuordnung is None:
-            return min(range(m), key=lambda k: abs(mitten[k] - wx))
-        if einheit.match(w[4]):  # „€“ gehört zur Spalte links davon
+            return min(range(m), key=lambda k: abs(spalten[k]["cx"] - wx))
+        if EINHEIT.match(w[4]):  # „€“ gehört zur Spalte links davon
             links = [k for k, g in enumerate(gruppen) if g["x1"] <= w[0] + 0.5]
             k = links[-1] if links else 0
         else:
             k = next((k for k, g in enumerate(gruppen) if g["x0"] - 0.5 <= wx <= g["x1"] + 0.5),
-                     min(range(n), key=lambda k: abs(mitte_g[k] - wx)))
+                     min(range(n), key=lambda k: abs(mg[k] - wx)))
         return zuordnung[k]
     return spalte_von
 
