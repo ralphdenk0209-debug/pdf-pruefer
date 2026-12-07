@@ -29,6 +29,8 @@
   .gruppe { margin: 14px 0 4px; font-weight: 600; }
   .eintrag { padding: 6px 10px; border-left: 4px solid var(--rot); background: var(--rot-hell); margin: 4px 0; border-radius: 4px; }
   .eintrag.ansehen { border-color: var(--orange); background: var(--orange-hell); }
+  .eintrag { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  .eintrag .entwurf { flex: none; font-size: 12.5px; padding: 3px 9px; }
   .abschnitt { margin-top: 16px; font-size: 16px; font-weight: 700; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: var(--blau); }
@@ -128,6 +130,13 @@ programm = automatisch
 entwurf_automatisch = nein
 # ja = die rot markierte PDF wird an den Entwurf angehängt
 markierte_pdf_anhaengen = ja
+#
+# Browser-Version: Knopf „Outlook-Entwurf“ an jeder Zeile der Übersicht (nur dieser eine Fund).
+# Platzhalter zusätzlich: {lieferant} = Lieferant mit Produkt, {seite} = Seite in der PDF
+betreff_zeile = Rückfrage {lieferant} (Seite {seite})
+einleitung_zeile = bei der Prüfung der Datei „{datei}“ ist mir bei {lieferant} folgendes aufgefallen:
+# mailto = Outlook bzw. Standard-Mailprogramm am PC, outlook-web = Outlook im Browser (Microsoft 365)
+browser_mail = mailto
 
 
 [Lieferant]
@@ -260,6 +269,9 @@ function einstellungenLaden() {
     anrede: e.anrede || "Hallo,",
     einleitung: e.einleitung || "bei der Prüfung der Datei „{datei}“ sind mir folgende Werte aufgefallen:",
     schluss: e.schluss || "Bitte prüfen und korrigieren.\\n\\nViele Grüße",
+    betreffZeile: e.betreff_zeile || "Rückfrage {lieferant} (Seite {seite})",
+    einleitungZeile: e.einleitung_zeile || "bei der Prüfung der Datei „{datei}“ ist mir bei {lieferant} folgendes aufgefallen:",
+    browserMail: (e.browser_mail || "mailto").trim().toLowerCase(),
     auszSpalte: (l.auszahlung_spalte ?? "Auszahlung").trim(),
     auszGrenze: l.auszahlung_grenze ? zahl(l.auszahlung_grenze) : null,
     auszFaktor: (l.unplausibel_ab_faktor ?? "3") ? zahl(l.unplausibel_ab_faktor ?? "3") : null,
@@ -742,6 +754,23 @@ function abschnitte(abw) {
   if (an.length) z.push("", `Zum Ansehen, kein Fehler (${an.length}):`, ...liste(an));
   return z;
 }
+// Entwurf zu einem einzelnen Fund (Knopf an jeder Zeile der Übersicht)
+function mailTextZeile(erg, einst, a) {
+  const lieferant = a.gruppe.replace(/^Seite \d+ – /, "").replace(/^Seite \d+$/, "");
+  const ers = s => s.replace(/\{datei\}/g, erg.datei).replace(/\{lieferant\}/g, lieferant || `Seite ${a.seite}`)
+                    .replace(/\{seite\}/g, a.seite).replace(/\{anzahl\}/g, 1).replace(/\{datum\}/g, new Date().toLocaleDateString("de-DE"));
+  const fund = a.name === "Gesamt" ? a.text : `${a.name}: ${a.regel} – ${a.text}`;
+  const z = [textNl(einst.anrede), "", ers(textNl(einst.einleitungZeile)), "", `  • ${fund}`, `    (Seite ${a.seite} der PDF)`, "", textNl(einst.schluss)];
+  return [ers(einst.betreffZeile), z.join("\n")];
+}
+function entwurfOeffnen(e, betreff, text) {
+  const q = [["cc", e.kopie], ["subject", betreff], ["body", text]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  if (e.browserMail === "outlook-web") {
+    const w = [["to", e.empfaenger], ["cc", e.kopie], ["subject", betreff], ["body", text]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+    window.open(`https://outlook.office.com/mail/deeplink/compose?${w}`, "_blank");
+  } else location.href = `mailto:${encodeURIComponent(e.empfaenger)}?${q}`;
+}
+
 function mailText(erg, einst) {
   const n = erg.abweichungen.length, heute = new Date().toLocaleDateString("de-DE");
   const ers = s => s.replace(/\{datei\}/g, erg.datei).replace(/\{anzahl\}/g, n).replace(/\{datum\}/g, heute);
@@ -780,7 +809,8 @@ function zeigeErgebnis(erg) {
     let s = "", akt = null;
     for (const a of liste) {
       if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
-      s += `<div class="eintrag ${klasse}">${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</div>`;
+      s += `<div class="eintrag ${klasse}"><span>${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</span>` +
+           `<button class="entwurf" data-nr="${erg.abweichungen.indexOf(a)}" title="E-Mail-Entwurf nur zu diesem Fund">✉ Outlook-Entwurf</button></div>`;
     }
     return s;
   };
@@ -901,12 +931,19 @@ $("btnKopieren").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst);
   $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
 };
+$("ergebnis").addEventListener("click", async ev => {
+  const b = ev.target.closest("button.entwurf"); if (!b || !zustand.erg) return;
+  const a = zustand.erg.abweichungen[+b.dataset.nr]; if (!a) return;
+  const [betreff, text] = mailTextZeile(zustand.erg, zustand.einst, a);
+  await kopieren(text);
+  entwurfOeffnen(zustand.einst, betreff, text);
+  $("aktionInfo").textContent = `Entwurf zu „${a.name === "Gesamt" ? "Auszahlung gesamt" : a.name}“ geöffnet (Text auch in der Zwischenablage).`;
+});
 $("btnMail").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst), e = zustand.einst;
   await kopieren(text);
   const kurz = text.length < 1500 ? text : text.slice(0, 1400) + "\n…\n(vollständiger Text ist in der Zwischenablage: Strg+V)";
-  const q = [["cc", e.kopie], ["subject", betreff], ["body", kurz]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-  location.href = `mailto:${encodeURIComponent(e.empfaenger)}?${q}`;
+  entwurfOeffnen(e, betreff, kurz);
   $("aktionInfo").textContent = "Entwurf im Mailprogramm geöffnet (Text auch in der Zwischenablage). Die markierte PDF bitte selbst anhängen.";
 };
 
@@ -924,7 +961,7 @@ $("btnStandard").onclick = () => { localStorage.removeItem("pdfpruefer.einstellu
   zustand.ordner = await hole("ordner");
   try { await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
 })();
-window.__pdfpruefer = { pruefen, einstellungenLaden, mailText, markiertePdf, zahl, seiteRoh, seiteAuswerten };
+window.__pdfpruefer = { pruefen, einstellungenLaden, mailText, mailTextZeile, markiertePdf, zahl, seiteRoh, seiteAuswerten };
 </script>
 </body>
 </html>
