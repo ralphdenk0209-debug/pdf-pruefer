@@ -27,7 +27,7 @@ if not defined PY for /d %%D in ("%SystemDrive%\Python3*") do if not defined PY 
 if not defined PY goto keinpython
 echo Verwende: %PY% >> "%LOG%"
 
-%PY% -m venv "%UMG%" >> "%LOG%" 2>&1
+call %PY% -m venv "%UMG%" >> "%LOG%" 2>&1
 if errorlevel 1 goto fehler
 "%UMG%\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt >> "%LOG%" 2>&1
 if errorlevel 1 goto fehler
@@ -42,7 +42,8 @@ start "" "%UMG%\Scripts\pythonw.exe" "%~dp0pdf_pruefer.py"
 exit /b 0
 
 :probe
-%* -c "import sys, tkinter; print(sys.executable)" >> "%LOG%" 2>&1
+rem "call", damit auch Python-Startdateien (.bat/.cmd) zurueckkehren
+call %* -c "import sys, tkinter; print(sys.executable)" >> "%LOG%" 2>&1
 if not errorlevel 1 set "PY=%*"
 exit /b 0
 
