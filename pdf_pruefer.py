@@ -76,6 +76,7 @@ class Einstellungen:
         f = (l.get("unplausibel_ab_faktor", "3") or "").strip()
         self.ausz_faktor = zahl(f) if f else None
         self.stoppwort = (l.get("tabelle_endet_bei", "Durchschnittswerte") or "").strip()
+        self.ausschliessen = [x.strip() for x in re.split(r"[;,]", l.get("ausschliessen", "") or "") if x.strip()]
         self.regeln = []
         self.regel_fehler = []
         if cp.has_section("Regeln"):
@@ -377,7 +378,8 @@ def _seite_nach_position(seite, einst):
                 gesamt = {"wert": zahl(b["text"]), "box": tuple(b["r"])}
                 break
     return {"seite": seite.number + 1, "kopf": kopf, "zeilen": daten,
-            "lieferant": lieferant, "produkt": produkt, "gesamt": gesamt}
+            "lieferant": lieferant, "produkt": produkt, "gesamt": gesamt,
+            "kopfzeilen": [z["text"] for z in kopfzeilen]}
 
 
 EINHEIT = re.compile(r"^(€|%|EUR)$", re.I)
@@ -510,6 +512,20 @@ def pruefen(pdf_pfad, einst):
     pdf_pfad = Path(pdf_pfad)
     doc = pymupdf.open(pdf_pfad)
     tabellen = tabellen_lesen(doc, einst)
+    # Ausgeschlossene Lieferanten herausnehmen (Folgeseiten ohne Kopf gehören zum Lieferanten davor)
+    def passt(text):
+        return any(re.match(re.escape(a) + r"(\s|$)", text.strip()) if a.isdigit()
+                   else schluessel(a) in schluessel(text) for a in einst.ausschliessen)
+    ausgelassen, raus, bleiben = {}, False, []
+    for t in tabellen:
+        if t.get("lieferant"):
+            raus = any(passt(k) for k in t.get("kopfzeilen", []))
+        if raus:
+            n = re.sub(r"\s+", " ", t.get("lieferant") or "(Folgeseite)")
+            ausgelassen[n] = ausgelassen.get(n, 0) + 1
+        else:
+            bleiben.append(t)
+    tabellen = bleiben
     abweichungen, hinweise = [], list(einst.regel_fehler)
     if not tabellen:
         hinweise.append("In der PDF wurde keine Tabelle erkannt. (Ist es ein Scan? Dann geht es nur mit Texterkennung.)")
@@ -609,7 +625,8 @@ def pruefen(pdf_pfad, einst):
     lieferanten = len({gruppe(t) for t in tabellen})
     return {"datei": pdf_pfad, "doc": doc, "abweichungen": abweichungen, "hinweise": hinweise,
             "spalten": spalten, "zeilen": sum(len(t["zeilen"]) for t in tabellen),
-            "seiten": len(doc), "lieferanten": lieferanten}
+            "seiten": len(doc), "lieferanten": lieferanten,
+            "ausgelassen": [f"{n} ({k} {'Seite' if k == 1 else 'Seiten'})" for n, k in ausgelassen.items()]}
 
 
 def leer(s):
@@ -823,7 +840,10 @@ def liste(abweichungen):
 
 def bericht(erg):
     z = [f"Datei: {erg['datei'].name}",
-         f"Geprüft: {erg['seiten']} Seiten, {erg['lieferanten']} Abrechnungen, {erg['zeilen']} Tabellenzeilen", ""]
+         f"Geprüft: {erg['seiten']} Seiten, {erg['lieferanten']} Abrechnungen, {erg['zeilen']} Tabellenzeilen"]
+    if erg.get("ausgelassen"):
+        z.append("Ausgelassen (Einstellung „ausschliessen“): " + ", ".join(erg["ausgelassen"]))
+    z.append("")
     if not any(a.get("art") != "ansehen" for a in erg["abweichungen"]):
         z.append("Keine Fehler gefunden.")
     z += abschnitte(erg["abweichungen"])
