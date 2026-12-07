@@ -31,6 +31,19 @@
   .eintrag.ansehen { border-color: var(--orange); background: var(--orange-hell); }
   .eintrag { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
   .eintrag .entwurf { flex: none; font-size: 12.5px; padding: 3px 9px; }
+  .eintrag { cursor: pointer; }
+  .eintrag:hover { filter: brightness(0.97); }
+  .eintrag .stand { flex: none; font-size: 12.5px; font-weight: 600; margin-left: auto; }
+  .eintrag.st-selbst { border-color: var(--gruen); background: #e6f4ea; }
+  .eintrag.st-mail { border-color: var(--blau); background: #e3ecf8; }
+  .eintrag.st-kein { border-color: #9aa0a6; background: #f1f3f4; color: var(--grau); }
+  .eintrag.st-kein span b, .eintrag.st-selbst span b, .eintrag.st-mail span b { font-weight: 600; }
+  .detail { margin: -2px 0 8px 4px; padding: 10px; border: 1px solid var(--linie); border-top: none; border-radius: 0 0 6px 6px; background: #fff; }
+  .detail img { max-width: 100%; border: 1px solid var(--linie); display: block; margin: 8px 0; }
+  .detail .knoepfe button { font-size: 12.5px; padding: 3px 9px; margin: 0 6px 4px 0; }
+  .detail .werte { display: flex; flex-wrap: wrap; gap: 4px; font-size: 12px; }
+  .detail .werte span { border: 1px solid var(--linie); border-radius: 4px; padding: 1px 6px; }
+  .detail .werte span.regel { background: #fff4c2; font-weight: 600; }
   .abschnitt { margin-top: 16px; font-size: 16px; font-weight: 700; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: var(--blau); }
@@ -525,8 +538,8 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   }
   const abw = [], hinweise = [...einst.regelFehler];
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
-  const melde = (tab, ort, name, regel, text, stellen, art = "fehler") =>
-    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art });
+  const melde = (tab, ort, name, regel, text, stellen, art = "fehler", zeile = null) =>
+    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null });
   const benutzt = Object.fromEntries(einst.regeln.map(r => [r.name, 0]));
   for (const tab of tabellen) {
     for (const regel of einst.regeln) {
@@ -536,7 +549,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
         const roh = idx.map(i => z.zellen[i] || ""), werte = roh.map(zahl), stellen = idx.map(i => z.boxen[i]);
         const ort = `Seite ${tab.seite}, Zeile ${z.nr}`, name = bezeichnung(tab.kopf, z.zellen);
         const kaputt = roh.map((r, k) => [regel.spalten[k], r, werte[k]]).filter(([, r, w]) => w === null && !leer(r));
-        if (kaputt.length) { for (const [sp, r] of kaputt) melde(tab, ort, name, regel.name, `${sp} ist keine lesbare Zahl: „${r}“`, stellen); continue; }
+        if (kaputt.length) { for (const [sp, r] of kaputt) melde(tab, ort, name, regel.name, `${sp} ist keine lesbare Zahl: „${r}“`, stellen, "fehler", z); continue; }
         if (werte.some(w => w === null)) continue;
         benutzt[regel.name]++;
         let ok, l, r;
@@ -547,7 +560,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
         else if (regel.zeichen === "=") t = `${regel.linksText} steht mit ${fmt(l)} drin, ${regel.rechtsText} ergibt aber ${fmt(r)} (Differenz ${fmt(l - r)})`;
         else if (regel.spalten.length === 1) t = `${regel.spalten[0]} = ${roh[0]}`;
         else t = `${regel.linksText} ist ${fmt(l)}, sollte aber ${regel.zeichen} ${zahl(regel.rechtsText) !== null ? regel.rechtsText : regel.rechtsText + " (" + fmt(r) + ")"} sein`;
-        melde(tab, ort, name, regel.name, t, stellen);
+        melde(tab, ort, name, regel.name, t, stellen, "fehler", z);
       }
     }
   }
@@ -671,15 +684,20 @@ function zeigeErgebnis(erg) {
     let s = "", akt = null;
     for (const a of liste) {
       if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
-      s += `<div class="eintrag ${klasse}"><span>${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</span>` +
-           `<button class="entwurf" data-nr="${erg.abweichungen.indexOf(a)}" title="E-Mail-Entwurf nur zu diesem Fund">✉ Outlook-Entwurf</button></div>`;
+      const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a);
+      s += `<div class="eintrag ${klasse} ${st ? "st-" + st : ""}" data-nr="${nr}" title="Klicken: Ausschnitt, gelesene Werte und „erledigt“"><span>${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</span>` +
+           `<span class="stand">${STATUS[st] || ""}</span>` +
+           `<button class="entwurf" data-nr="${nr}" title="E-Mail-Entwurf nur zu diesem Fund">✉ Outlook-Entwurf</button></div>` +
+           `<div class="detail" id="detail${nr}" hidden></div>`;
     }
     return s;
   };
+  if (erg.abweichungen.length) h += `<p class="klein" id="erledigtZahl"></p>`;
   if (f.length) h += `<div class="abschnitt">Auffällig</div>` + block(f, "");
   if (an.length) h += `<div class="abschnitt">Zum Ansehen (kein Fehler)</div>` + block(an, "ansehen");
   if (erg.hinweise.length) h += `<details open><summary>Technische Hinweise</summary><ul>${erg.hinweise.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>`;
   $("ergebnis").innerHTML = h;
+  erledigtZaehlen();
   $("spalten").textContent = erg.spalten.join("\n") || "(keine)";
   const ko = erg.kontrolle;
   $("kontrolle").innerHTML = !ko ? "<p>(keine Tabelle erkannt)</p>" :
@@ -793,8 +811,55 @@ $("btnKopieren").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst);
   $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
 };
+// ------------------------------------------------------------------ Abarbeiten (Status je Fund, bleibt im Browser gespeichert)
+const STATUS = { selbst: "✓ erledigt (Sandra)", mail: "✉ per Mail", kein: "kein Fehler" };
+const fundKey = a => [a.seite, a.name, a.regel, a.text].join("|");
+function statusAlle() { try { return JSON.parse(localStorage.getItem("pdfpruefer.status") || "{}"); } catch (ex) { return {}; } }
+function statusVon(erg, a) { return (statusAlle()[erg.datei] || {})[fundKey(a)] || ""; }
+function statusSetzen(erg, a, st) {
+  const alle = statusAlle(), d = alle[erg.datei] || (alle[erg.datei] = {});
+  if (st) d[fundKey(a)] = st; else delete d[fundKey(a)];
+  localStorage.setItem("pdfpruefer.status", JSON.stringify(alle));
+  const nr = erg.abweichungen.indexOf(a), el = document.querySelector(`.eintrag[data-nr="${nr}"]`);
+  if (el) {
+    el.classList.remove("st-selbst", "st-mail", "st-kein"); if (st) el.classList.add("st-" + st);
+    el.querySelector(".stand").textContent = STATUS[st] || "";
+  }
+  erledigtZaehlen();
+}
+function erledigtZaehlen() {
+  const el = $("erledigtZahl"), erg = zustand.erg; if (!el || !erg) return;
+  const n = erg.abweichungen.length, k = erg.abweichungen.filter(a => statusVon(erg, a)).length;
+  el.textContent = `Abgearbeitet: ${k} von ${n}. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
+}
+async function detailZeigen(erg, a, nr) {
+  const d = $("detail" + nr); if (!d) return;
+  if (!d.hidden) { d.hidden = true; return; }
+  d.hidden = false;
+  const werte = a.zellen ? `<div class="klein">So hat das Programm diese Zeile gelesen (gelb = geprüfte Spalte). Steht ein Wert unter dem falschen Kopf, ist es ein Lesefehler – bitte Foto an Ralph.</div><div class="werte">` +
+    a.kopf.map((k, j) => `<span class="${zustandSpalte(a, j) ? "regel" : ""}">${esc(k.replace(/€.*$/, "").trim())}: <b>${esc(a.zellen[j] || "–")}</b></span>`).join("") + "</div>" : "";
+  d.innerHTML = `<div class="knoepfe"><button data-st="selbst">✓ Selbst erledigt</button><button data-st="mail">✉ Per Mail erledigt</button>` +
+    `<button data-st="kein">Kein Fehler (Lesefehler)</button><button data-st="">Wieder offen</button></div>${werte}<div class="klein">Ausschnitt Seite ${a.seite} (lädt …)</div>`;
+  const c = await seitenCanvas(erg, a), skala = c.skala, ys = a.stellen.filter(Boolean);
+  const y0 = ys.length ? Math.max(0, (Math.min(...ys.map(b => b.y0)) - 60) * skala) : 0;
+  const y1 = ys.length ? Math.min(c.height, (Math.max(...ys.map(b => b.y1)) + 45) * skala) : c.height;
+  const t = document.createElement("canvas"); t.width = c.width; t.height = Math.max(10, y1 - y0);
+  t.getContext("2d").drawImage(c, 0, y0, c.width, t.height, 0, 0, c.width, t.height);
+  const img = new Image(); img.src = t.toDataURL("image/png"); img.alt = "Ausschnitt";
+  d.querySelector(".klein:last-child").replaceWith(img);
+}
+// Spalte j einer gemeldeten Zeile gehört zur Regel (an den markierten Stellen erkennbar)
+function zustandSpalte(a, j) {
+  const regel = zustand.einst.regeln.find(r => r.name === a.regel); if (!regel) return false;
+  return regel.spalten.some(n => spalteFinden(a.kopf, n) === j);
+}
+
 // Bild der PDF-Seite, nur dieser Fund markiert (für den Entwurf)
 async function seitenbild(erg, a) {
+  const c = await seitenCanvas(erg, a);
+  return await new Promise(r => c.toBlob(r, "image/png"));
+}
+async function seitenCanvas(erg, a) {
   const page = await erg.doc.getPage(a.seite), skala = 1.6, vp = page.getViewport({ scale: skala });
   const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
   const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
@@ -812,7 +877,8 @@ async function seitenbild(erg, a) {
     const x = (b.x0 - 2) * skala, y = (b.y0 - 1.5) * skala, w = (b.x1 - b.x0 + 4) * skala, hh = (b.y1 - b.y0 + 3) * skala;
     ctx.fillRect(x, y, w, hh); ctx.strokeRect(x, y, w, hh);
   }
-  return await new Promise(r => c.toBlob(r, "image/png"));
+  c.skala = skala;
+  return c;
 }
 const b64Bytes = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
 const b64Text = t => b64Bytes(new TextEncoder().encode(t));
@@ -831,9 +897,15 @@ function emlBauen(e, betreff, text, png, bildName) {
     "Content-ID: <seitenbild>", `Content-Disposition: inline; filename="${bildName}"`, "", zeilen76(b64Bytes(png)), `--${grenze}--`, ""].join("\r\n");
 }
 $("ergebnis").addEventListener("click", async ev => {
-  const b = ev.target.closest("button.entwurf"); if (!b || !zustand.erg) return;
+  if (!zustand.erg) return;
+  const sb = ev.target.closest(".detail button[data-st]");
+  if (sb) { const nr = +sb.closest(".detail").id.slice(6); statusSetzen(zustand.erg, zustand.erg.abweichungen[nr], sb.dataset.st); return; }
+  const zeile = ev.target.closest(".eintrag");
+  if (zeile && !ev.target.closest("button")) { const nr = +zeile.dataset.nr; await detailZeigen(zustand.erg, zustand.erg.abweichungen[nr], nr); return; }
+  const b = ev.target.closest("button.entwurf"); if (!b) return;
   const a = zustand.erg.abweichungen[+b.dataset.nr]; if (!a) return;
   const e = zustand.einst, wer = a.name === "Gesamt" ? "Auszahlung gesamt" : a.name;
+  statusSetzen(zustand.erg, a, "mail");
   const [betreff, text] = mailTextZeile(zustand.erg, e, a);
   const bild = seitenbild(zustand.erg, a);
   if (e.browserMail === "outlook" || e.browserMail === "eml") {
