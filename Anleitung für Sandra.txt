@@ -8,7 +8,15 @@ Was das Programm macht
 - Wenn du möchtest, öffnet der Knopf „E-Mail-Entwurf öffnen“ eine E-Mail mit allen Auffälligkeiten
   und der markierten PDF im Anhang. Gesendet wird NICHTS. Du liest den Entwurf und sendest selbst.
 
-Einmal einrichten – Weg A (empfohlen, ohne Python)
+Am einfachsten – im Browser (nichts installieren, nichts herunterladen)
+1) In Edge oder Chrome öffnen: https://ralphdenk0209-debug.github.io/pdf-pruefer/
+   (Tipp: als Favorit speichern.)
+2) „Ordner wählen …“ (einmalig) und dann „Neueste Datei prüfen“ – oder „Andere Datei wählen …“.
+3) Die PDF wird nur im Browser gelesen, sie wird NICHT hochgeladen.
+4) „Markierte PDF speichern“ legt die rot markierte Fassung in „Downloads“.
+   Ohne Internet: die Datei „PDF-Pruefer.html“ speichern und doppelt anklicken – geht genauso.
+
+Einmal einrichten – Weg A (ohne Python, falls .exe erlaubt ist)
 1) Herunterladen: https://github.com/ralphdenk0209-debug/pdf-pruefer/releases/download/aktuell/PDF-Pruefer-Windows.zip
 2) ZIP entpacken (Rechtsklick > „Alle extrahieren“), z. B. nach „Dokumente“.
 3) „PDF-Pruefer.exe“ doppelt anklicken.

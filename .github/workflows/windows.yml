@@ -70,4 +70,4 @@ jobs:
         run: |
           python .github\paket.py "$env:RUNNER_TEMP\paket" PDF-Pruefer-Windows.zip
           gh release delete aktuell --yes --cleanup-tag 2>$null
-          gh release create aktuell PDF-Pruefer-Windows.zip --title "PDF-Prüfer für Windows (aktuell)" --notes "PDF-Pruefer.exe – läuft ohne Python. ZIP laden, entpacken, PDF-Pruefer.exe doppelklicken. Automatisch gebaut und auf Windows getestet (Stand $((Get-Date).ToString('dd.MM.yyyy HH:mm')))."
+          gh release create aktuell PDF-Pruefer-Windows.zip PDF-Pruefer.html --title "PDF-Prüfer für Windows (aktuell)" --notes "PDF-Pruefer.exe – läuft ohne Python. ZIP laden, entpacken, PDF-Pruefer.exe doppelklicken. Automatisch gebaut und auf Windows getestet (Stand $((Get-Date).ToString('dd.MM.yyyy HH:mm')))."

@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF-Prüfer</title>
+<style>
+  :root { --rot:#c62828; --rot-hell:#fdecea; --orange:#e07b00; --orange-hell:#fff4e0; --gruen:#2e7d32;
+          --grau:#5f6368; --linie:#dadce0; --blau:#1a4d8f; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; margin: 0; color: #202124; background: #f6f7f9; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .unter { color: var(--grau); margin: 0 0 20px; }
+  .karte { background: #fff; border: 1px solid var(--linie); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+  .karte h2 { font-size: 16px; margin: 0 0 10px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--linie); background: #fff; cursor: pointer; }
+  button:hover:not(:disabled) { background: #f1f3f4; }
+  button.haupt { background: var(--blau); color: #fff; border-color: var(--blau); }
+  button.haupt:hover:not(:disabled) { background: #153d72; }
+  button:disabled { opacity: .45; cursor: default; }
+  .reihe { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .klein { font-size: 13px; color: var(--grau); }
+  #ablage { border: 2px dashed var(--linie); border-radius: 10px; padding: 14px; text-align: center; color: var(--grau); margin-top: 12px; }
+  #ablage.drueber { border-color: var(--blau); background: #eef3fb; }
+  .status { font-weight: 600; }
+  .ok { color: var(--gruen); } .fehl { color: var(--rot); }
+  .gruppe { margin: 14px 0 4px; font-weight: 600; }
+  .eintrag { padding: 6px 10px; border-left: 4px solid var(--rot); background: var(--rot-hell); margin: 4px 0; border-radius: 4px; }
+  .eintrag.ansehen { border-color: var(--orange); background: var(--orange-hell); }
+  .abschnitt { margin-top: 16px; font-size: 16px; font-weight: 700; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--blau); }
+  textarea { width: 100%; height: 360px; font: 12.5px/1.4 Consolas, Menlo, monospace; border: 1px solid var(--linie); border-radius: 8px; padding: 10px; }
+  .seitenbild { margin: 14px 0; }
+  .seitenbild canvas { max-width: 100%; border: 1px solid var(--linie); border-radius: 6px; background: #fff; }
+  pre { white-space: pre-wrap; font-size: 12.5px; color: var(--grau); }
+</style>
+</head>
+<body>
+<main>
+  <h1>PDF-Prüfer</h1>
+  <p class="unter">Prüft die Tabelle einer PDF (z. B. Rohstoffabrechnung). Alles passiert hier im Browser – die PDF verlässt den PC nicht, gesendet wird nichts.</p>
+
+  <section class="karte">
+    <h2>1. PDF wählen</h2>
+    <div class="reihe">
+      <button id="btnOrdner">Ordner wählen …</button>
+      <button id="btnNeueste" class="haupt" disabled>▶ Neueste Datei prüfen</button>
+      <button id="btnDatei">Andere Datei wählen …</button>
+      <input id="dateiInput" type="file" accept="application/pdf,.pdf" hidden>
+    </div>
+    <p id="ordnerInfo" class="klein"></p>
+    <div id="ablage">… oder die PDF hierher ziehen</div>
+  </section>
+
+  <section class="karte" id="ergebnisKarte" hidden>
+    <h2>2. Ergebnis</h2>
+    <div id="ergebnis"></div>
+    <div class="reihe" style="margin-top:14px">
+      <button id="btnMarkiert" class="haupt" disabled>Markierte PDF speichern</button>
+      <button id="btnKopieren" disabled>E-Mail-Text kopieren</button>
+      <button id="btnMail" disabled>E-Mail-Entwurf öffnen</button>
+    </div>
+    <p id="aktionInfo" class="klein"></p>
+    <div id="seitenbilder"></div>
+    <details><summary>Erkannte Spalten (für Ralph)</summary><pre id="spalten"></pre></details>
+  </section>
+
+  <section class="karte">
+    <details>
+      <summary>Einstellungen und Prüfregeln</summary>
+      <p class="klein">Änderungen werden in diesem Browser gespeichert. „Standard“ stellt die mitgelieferten Regeln wieder her.</p>
+      <textarea id="einstellungenText" spellcheck="false"></textarea>
+      <div class="reihe" style="margin-top:8px">
+        <button id="btnSpeichern">Speichern</button>
+        <button id="btnStandard">Standard</button>
+        <span id="einstInfo" class="klein"></span>
+      </div>
+    </details>
+  </section>
+  <p class="klein">PDF-Prüfer · nutzt PDF.js (Apache-2.0) und pdf-lib (MIT).</p>
+</main>
+
+<script type="text/plain" id="standardEinstellungen">/*EINSTELLUNGEN*/</script>
+<script>/*PDFWORKER*/</script>
+<script>/*PDFJS*/</script>
+<script>/*PDFLIB*/</script>
+<script>
+"use strict";
+const ERGEBNIS_ENDUNG = " – geprüft";
+const pdfjs = globalThis.pdfjsLib;
+
+// ------------------------------------------------------------------ Einstellungen
+function iniLesen(text) {
+  const out = {}; let ab = null;
+  for (const roh of text.split(/\r?\n/)) {
+    const z = roh.trim();
+    if (!z || z.startsWith("#") || z.startsWith(";")) continue;
+    const m = z.match(/^\[(.+)\]$/);
+    if (m) { ab = m[1].trim(); out[ab] = out[ab] || []; continue; }
+    const i = z.indexOf("=");
+    if (i < 0 || !ab) continue;
+    out[ab].push([z.slice(0, i).trim(), z.slice(i + 1).trim()]);
+  }
+  return out;
+}
+function abschnitt(ini, name) { return Object.fromEntries(ini[name] || []); }
+function ja(s) { return ["ja", "j", "yes", "true", "1", "an"].includes(String(s || "").trim().toLowerCase()); }
+function textNl(s) { return String(s || "").replace(/\\n/g, "\n"); }
+
+function einstellungenLaden() {
+  const text = localStorage.getItem("pdfpruefer.einstellungen") || standardText();
+  const ini = iniLesen(text);
+  const a = abschnitt(ini, "Allgemein"), e = abschnitt(ini, "E-Mail"), l = abschnitt(ini, "Lieferant");
+  const e2 = {
+    toleranz: zahl(a.toleranz ?? "0,01") ?? 0,
+    empfaenger: (e.empfaenger || "").trim(), kopie: (e.kopie || "").trim(),
+    betreff: e.betreff || "Prüfung {datei}: {anzahl} Auffälligkeiten",
+    anrede: e.anrede || "Hallo,",
+    einleitung: e.einleitung || "bei der Prüfung der Datei „{datei}“ sind mir folgende Werte aufgefallen:",
+    schluss: e.schluss || "Bitte prüfen und korrigieren.\\n\\nViele Grüße",
+    auszSpalte: (l.auszahlung_spalte ?? "Auszahlung").trim(),
+    auszGrenze: l.auszahlung_grenze ? zahl(l.auszahlung_grenze) : null,
+    auszFaktor: (l.unplausibel_ab_faktor ?? "3") ? zahl(l.unplausibel_ab_faktor ?? "3") : null,
+    stoppwort: (l.tabelle_endet_bei ?? "Durchschnittswerte").trim(),
+    regeln: [], regelFehler: [],
+  };
+  for (const [name, roh] of ini["Regeln"] || []) {
+    try { e2.regeln.push(new Regel(name, roh)); }
+    catch (ex) { e2.regelFehler.push(`Regel „${name}“ ist nicht lesbar: ${ex.message}`); }
+  }
+  return e2;
+}
+function standardText() { return document.getElementById("standardEinstellungen").textContent.trim() + "\n"; }
+
+// ------------------------------------------------------------------ Zahlen
+function zahl(s) {
+  if (s === null || s === undefined) return null;
+  if (typeof s === "number") return s;
+  let t = String(s).trim().replace(/ /g, " ").replace(/−/g, "-");
+  t = t.replace(/(EUR|€|%|\s)/gi, "");
+  if (!t || ["-", "–", "—", "--"].includes(t)) return null;
+  let neg = false;
+  if (t.startsWith("(") && t.endsWith(")")) { neg = true; t = t.slice(1, -1); }
+  if (t.endsWith("-")) { neg = true; t = t.slice(0, -1); }
+  if (t.startsWith("-")) { neg = !neg; t = t.slice(1); }
+  t = t.replace(/^\+/, "");
+  if (t.includes(",") && t.includes(".")) {
+    t = t.lastIndexOf(",") > t.lastIndexOf(".") ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
+  } else if (t.includes(",")) {
+    t = t.replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(t)) {
+    t = t.replace(/\./g, "");
+  }
+  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(t)) return null;
+  const w = parseFloat(t);
+  return neg ? -w : w;
+}
+function fmt(x) {
+  if (x === null || x === undefined) return "–";
+  return x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function leer(s) { const t = String(s || "").trim(); return !t || ["-", "–", "—", "--"].includes(t); }
+function schluessel(s) { return String(s || "").toLowerCase().replace(/[^0-9a-zäöüß]/g, ""); }
+function norm(s) { return String(s || "").replace(/\s+/g, " ").trim().toLowerCase(); }
+
+// ------------------------------------------------------------------ Regeln
+const VERGL = { "==": "=", "!=": "≠", "<": "<", "<=": "≤", ">": ">", ">=": "≥" };
+class Regel {
+  constructor(name, roh) {
+    this.name = name; this.roh = roh; this.spalten = [];
+    let s = roh.replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≠/g, "!=").replace(/<>/g, "!=").replace(/×/g, "*");
+    const re = /\s*(\[[^\]]+\]|\d+(?:[.,]\d+)?|<=|>=|!=|==|=|<|>|\+|-|\*|\/|:|\(|\)|,|[A-Za-zäöüÄÖÜß_]+)/y;
+    const tok = []; let m;
+    while (re.lastIndex < s.length) {
+      const start = re.lastIndex;
+      m = re.exec(s);
+      if (!m) { if (/^\s*$/.test(s.slice(start))) break; throw new Error(`unbekanntes Zeichen bei „${s.slice(start, start + 8)}“`); }
+      tok.push({ t: m[1], pos: start, ende: re.lastIndex });
+    }
+    let i = 0;
+    const peek = () => tok[i] && tok[i].t, next = () => tok[i++];
+    const spalteIndex = (n) => {
+      const k = this.spalten.findIndex(x => norm(x) === norm(n));
+      if (k >= 0) return k; this.spalten.push(n); return this.spalten.length - 1;
+    };
+    const FUNK = { abs: a => Math.abs(a[0]), runden: a => { const f = 10 ** (a[1] || 0); return Math.round(a[0] * f) / f; },
+                   round: a => { const f = 10 ** (a[1] || 0); return Math.round(a[0] * f) / f; }, min: a => Math.min(...a), max: a => Math.max(...a) };
+    const atom = () => {
+      const x = next(); if (!x) throw new Error("Ausdruck endet zu früh");
+      if (x.t.startsWith("[")) { const k = spalteIndex(x.t.slice(1, -1).trim()); return v => v[k]; }
+      if (/^\d/.test(x.t)) { const w = parseFloat(x.t.replace(",", ".")); return () => w; }
+      if (x.t === "(") { const e = summe(); if (next()?.t !== ")") throw new Error("Klammer fehlt"); return e; }
+      if (/^[A-Za-zäöüÄÖÜß_]+$/.test(x.t)) {
+        const f = FUNK[x.t.toLowerCase()];
+        if (!f) throw new Error(`unbekannt: ${x.t} (Spalten bitte in [eckige Klammern])`);
+        if (next()?.t !== "(") throw new Error(`nach ${x.t} fehlt „(“`);
+        const args = [summe()];
+        while (peek() === ",") { next(); args.push(summe()); }
+        if (next()?.t !== ")") throw new Error("Klammer fehlt");
+        return v => f(args.map(a => a(v)));
+      }
+      throw new Error(`unerwartet: ${x.t}`);
+    };
+    const unaer = () => {
+      if (peek() === "-") { next(); const a = unaer(); return v => -a(v); }
+      if (peek() === "+") { next(); return unaer(); }
+      return atom();
+    };
+    const produkt = () => {
+      let a = unaer();
+      while (["*", "/", ":"].includes(peek())) {
+        const op = next().t, l = a, r = unaer();
+        a = op === "*" ? v => l(v) * r(v) : v => { const d = r(v); if (d === 0) throw new Error("teilung0"); return l(v) / d; };
+      }
+      return a;
+    };
+    const summe = () => {
+      let a = produkt();
+      while (["+", "-"].includes(peek())) { const op = next().t, l = a, r = produkt(); a = op === "+" ? v => l(v) + r(v) : v => l(v) - r(v); }
+      return a;
+    };
+    this.links = summe();
+    const op = next();
+    if (!op || !["=", "==", "!=", "<", "<=", ">", ">="].includes(op.t))
+      throw new Error("eine Regel braucht genau einen Vergleich (=, <, >, <=, >=, <>)");
+    this.op = op.t === "=" ? "==" : op.t;
+    this.rechts = summe();
+    if (i < tok.length) throw new Error("eine Regel braucht genau einen Vergleich (=, <, >, <=, >=, <>)");
+    if (!this.spalten.length) throw new Error("keine Spalte in [eckigen Klammern] angegeben");
+    const lesbar = t => t.trim().replace(/\[([^\]]+)\]/g, "$1");
+    this.linksText = lesbar(s.slice(0, op.pos));
+    this.rechtsText = lesbar(s.slice(op.ende));
+    this.zeichen = VERGL[this.op];
+  }
+  pruefe(werte, tol) {
+    const l = this.links(werte), r = this.rechts(werte);
+    const ok = { "==": Math.abs(l - r) <= tol + 1e-9, "!=": Math.abs(l - r) > tol, "<": l < r,
+                 "<=": l <= r + tol, ">": l > r, ">=": l >= r - tol }[this.op];
+    return [ok, l, r];
+  }
+}
+
+// ------------------------------------------------------------------ PDF lesen
+const R = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+const vereinige = (a, b) => R(Math.min(a.x0, b.x0), Math.min(a.y0, b.y0), Math.max(a.x1, b.x1), Math.max(a.y1, b.y1));
+const breite = r => r.x1 - r.x0, hoehe = r => r.y1 - r.y0;
+
+async function seiteRoh(page) {
+  const vp = page.getViewport({ scale: 1 });
+  const tc = await page.getTextContent();
+  const teile = [];
+  for (const it of tc.items) {
+    if (!it.str || !it.str.trim()) continue;
+    const m = pdfjs.Util.transform(vp.transform, it.transform);
+    const h = Math.hypot(m[2], m[3]) || 1;
+    let dx = m[0], dy = m[1]; const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
+    const w = it.width || 0;
+    const ux = dy * h, uy = -dx * h;              // „oben“ der Schrift
+    const p = [[m[4], m[5]], [m[4] + dx * w, m[5] + dy * w]];
+    const pts = [...p, ...p.map(([x, y]) => [x + ux, y + uy]), ...p.map(([x, y]) => [x - ux * 0.22, y - uy * 0.22])];
+    const r = R(Math.min(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[0])), Math.max(...pts.map(q => q[1])));
+    teile.push({ str: it.str, r, h, quer: Math.abs(dx) < 0.5, x: m[4], y: m[5], w });
+  }
+  // waagrechte Zeilen bauen (Teile auf gleicher Grundlinie, kleiner Abstand)
+  const waag = teile.filter(t => !t.quer).sort((a, b) => a.y - b.y || a.x - b.x);
+  const zeilen = [];
+  for (const t of waag) {
+    const z = zeilen.find(z => Math.abs(z.y - t.y) < 0.35 * t.h && t.r.x0 - z.r.x1 < 0.5 * t.h && t.r.x1 > z.r.x0 - 0.5 * t.h);  // nur dicht an dicht = eine Zeile
+    if (z) { z.text += (t.r.x0 - z.r.x1 > 0.15 * t.h ? " " : "") + t.str; z.r = vereinige(z.r, t.r); }
+    else zeilen.push({ text: t.str, r: { ...t.r }, quer: false, y: t.y });
+  }
+  for (const z of zeilen) z.text = z.text.replace(/\s+/g, " ").trim();
+  for (const t of teile.filter(t => t.quer)) zeilen.push({ text: t.str.trim(), r: t.r, quer: true });
+  // Wörter (für die Datenzeilen)
+  const woerter = [];
+  for (const t of waag) {
+    const s = t.str, cw = s.length ? t.w / s.length : 0;
+    const re = /\S+/g; let m;
+    while ((m = re.exec(s))) {
+      const x0 = t.x + m.index * cw, x1 = t.x + (m.index + m[0].length) * cw;
+      woerter.push({ x0, y0: t.r.y0, x1, y1: t.r.y1, t: m[0] });
+    }
+  }
+  // lange waagrechte Linien (Kopf-Oberkante)
+  const linien = [];
+  try {
+    const ol = await page.getOperatorList();
+    const O = pdfjs.OPS; let ctm = [1, 0, 0, 1, 0, 0]; const stapel = [];
+    for (let k = 0; k < ol.fnArray.length; k++) {
+      const fn = ol.fnArray[k], a = ol.argsArray[k];
+      if (fn === O.save) stapel.push(ctm);
+      else if (fn === O.restore) ctm = stapel.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.transform) ctm = pdfjs.Util.transform(ctm, a);
+      else if (fn === O.paintFormXObjectBegin) { stapel.push(ctm); if (a && a[0]) ctm = pdfjs.Util.transform(ctm, a[0]); }
+      else if (fn === O.paintFormXObjectEnd) ctm = stapel.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.constructPath) {
+        const ops = a[0], c = a[1]; let j = 0; const pts = [];
+        for (const op of ops) {
+          if (op === O.rectangle) { const [x, y, w, h] = c.slice(j, j + 4); pts.push([x, y], [x + w, y + h]); j += 4; }
+          else if (op === O.moveTo || op === O.lineTo) { pts.push(c.slice(j, j + 2)); j += 2; }
+          else if (op === O.curveTo) { pts.push(c.slice(j + 4, j + 6)); j += 6; }
+          else if (op === O.curveTo2 || op === O.curveTo3) { pts.push(c.slice(j + 2, j + 4)); j += 4; }
+        }
+        if (!pts.length) continue;
+        const m = pdfjs.Util.transform(vp.transform, ctm);
+        const tp = pts.map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+        const xs = tp.map(q => q[0]), ys = tp.map(q => q[1]);
+        const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+        if (bw > vp.width * 0.4 && bh < 2.5) linien.push((Math.max(...ys) + Math.min(...ys)) / 2);
+      }
+    }
+  } catch (ex) { /* ohne Linien geht es auch */ }
+  return { zeilen, woerter, linien, vp };
+}
+
+function spalteFinden(kopf, name) {
+  const k = kopf.map(schluessel), n = schluessel(name);
+  const i = k.indexOf(n); if (i >= 0) return i;
+  const t = k.map((x, j) => (n && x.startsWith(n) ? j : -1)).filter(j => j >= 0);
+  return t.length === 1 ? t[0] : null;
+}
+
+function datenspalten(reihen, mitten) {
+  const einheit = /^(€|%|EUR)$/i;
+  const ws = reihen.flatMap(r => r.w).filter(w => !einheit.test(w.t)).sort((a, b) => a.x0 - b.x0);
+  const gruppen = [];
+  for (const w of ws) {
+    const g = gruppen[gruppen.length - 1];
+    if (g && w.x0 <= g.x1 - 0.3) g.x1 = Math.max(g.x1, w.x1);
+    else gruppen.push({ x0: w.x0, x1: w.x1 });
+  }
+  const mg = gruppen.map(g => (g.x0 + g.x1) / 2);
+  const n = gruppen.length, m = mitten.length;
+  let zuordnung = null;
+  if (n > 0 && n <= m) {
+    const zuordnen = (versatz) => {
+      const K = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
+      const W = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(false));
+      for (let j = 0; j <= m; j++) K[0][j] = 0;
+      for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+        const nehmen = K[i - 1][j - 1] + Math.abs(mg[i - 1] - mitten[j - 1] - versatz);
+        if (nehmen <= K[i][j - 1]) { K[i][j] = nehmen; W[i][j] = true; } else K[i][j] = K[i][j - 1];
+      }
+      const z = new Array(n).fill(0); let i = n, j = m;
+      while (i > 0) { if (W[i][j]) { z[i - 1] = j - 1; i--; } j--; }
+      return [K[n][m], z];
+    };
+    let best = null;
+    for (let v = -30; v <= 30; v++) { const r = zuordnen(v / 2); if (!best || r[0] < best[0]) best = r; }
+    zuordnung = best[1];
+  }
+  return (w) => {
+    const wx = (w.x0 + w.x1) / 2;
+    if (!zuordnung) return mitten.reduce((b, c, k) => (Math.abs(c - wx) < Math.abs(mitten[b] - wx) ? k : b), 0);
+    let k;
+    if (einheit.test(w.t)) { const l = gruppen.map((g, i) => (g.x1 <= w.x0 + 0.5 ? i : -1)).filter(i => i >= 0); k = l.length ? l[l.length - 1] : 0; }
+    else {
+      k = gruppen.findIndex(g => g.x0 - 0.5 <= wx && wx <= g.x1 + 0.5);
+      if (k < 0) k = mg.reduce((b, c, i) => (Math.abs(c - wx) < Math.abs(mg[b] - wx) ? i : b), 0);
+    }
+    return zuordnung[k];
+  };
+}
+
+function seiteAuswerten(roh, nr, einst) {
+  const { zeilen, linien } = roh;
+  const hoch = zeilen.filter(z => z.quer);
+  if (hoch.length < 3) return null;
+  const oben = Math.min(...hoch.map(z => z.r.y0)), unten = Math.max(...hoch.map(z => z.r.y1));
+  const spalten = [];
+  for (const z of [...hoch].sort((a, b) => a.r.x0 - b.r.x0)) {
+    const cx = (z.r.x0 + z.r.x1) / 2, br = breite(z.r), s = spalten[spalten.length - 1];
+    if (s && s.hoch && Math.abs(cx - s.cx) < 1.4 * br) { s.text += " " + z.text; s.r = vereinige(s.r, z.r); s.cx = (s.r.x0 + s.r.x1) / 2; }
+    else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: true });
+  }
+  const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
+  const kopfOben = ueber.length ? Math.max(...ueber) : oben - 30;
+  const waag = zeilen.filter(z => !z.quer && z.r.y0 >= kopfOben - 1 && z.r.y1 <= unten + 1).sort((a, b) => a.r.y0 - b.r.y0);
+  for (const z of waag) {
+    const cx = (z.r.x0 + z.r.x1) / 2;
+    const s = spalten.find(s => !s.hoch && s.r.x0 - 2 <= cx && cx <= s.r.x1 + 2);
+    if (s) { s.text += " " + z.text; s.r = vereinige(s.r, z.r); }
+    else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: false });
+  }
+  spalten.sort((a, b) => a.cx - b.cx);
+  const kopf = spalten.map(s => s.text), mitten = spalten.map(s => s.cx);
+
+  let ende = Infinity;
+  if (einst.stoppwort) {
+    const st = zeilen.filter(z => !z.quer && z.r.y0 > unten && schluessel(z.text).includes(schluessel(einst.stoppwort))).map(z => z.r.y0);
+    if (st.length) ende = Math.min(...st);
+  }
+  const ws = roh.woerter.filter(w => w.y0 >= unten - 1 && w.y1 <= ende + 1).sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  let reihen = [];
+  for (const w of ws) {
+    const ym = (w.y0 + w.y1) / 2, h = w.y1 - w.y0, r = reihen[reihen.length - 1];
+    if (r && Math.abs(ym - r.ym) < h * 0.5) r.w.push(w); else reihen.push({ ym, w: [w] });
+  }
+  reihen = reihen.filter(r => /^\d{4,}$/.test(r.w.reduce((a, b) => (b.x0 < a.x0 ? b : a)).t));
+  const spalteVon = datenspalten(reihen, mitten);
+  const daten = reihen.map((r, i) => {
+    const zellen = kopf.map(() => ""), boxen = kopf.map(() => null);
+    for (const w of [...r.w].sort((a, b) => a.x0 - b.x0)) {
+      const k = spalteVon(w);
+      zellen[k] = (zellen[k] + " " + w.t).trim();
+      boxen[k] = boxen[k] ? vereinige(boxen[k], w) : R(w.x0, w.y0, w.x1, w.y1);
+    }
+    return { nr: i + 1, zellen, boxen };
+  });
+  const kz = zeilen.filter(z => !z.quer && z.r.y1 < oben && /^\d{5,}\s+\S/.test(z.text)).sort((a, b) => a.r.y0 - b.r.y0);
+  const lieferant = kz[0] ? kz[0].text : "", produkt = kz[1] ? kz[1].text : "";
+  let gesamt = null;
+  if (einst.auszSpalte) {
+    for (const lab of zeilen.filter(z => !z.quer && z.r.y0 >= (isFinite(ende) ? ende : unten) - 2 && schluessel(z.text) === schluessel(einst.auszSpalte))) {
+      const kand = zeilen.filter(z => !z.quer && zahl(z.text) !== null && z.r.y0 >= lab.r.y1 - 2 && z.r.y0 <= lab.r.y1 + 30
+                                      && z.r.x1 > lab.r.x0 - 25 && z.r.x0 < lab.r.x1 + 25);
+      if (kand.length) {
+        // nächste Zeile unter dem Wort, darin der Wert, der am genauesten darunter steht
+        const y = Math.min(...kand.map(c => c.r.y0)), lx = (lab.r.x0 + lab.r.x1) / 2;
+        const b = kand.filter(c => c.r.y0 <= y + 2).reduce((a, c) => (Math.abs((c.r.x0 + c.r.x1) / 2 - lx) < Math.abs((a.r.x0 + a.r.x1) / 2 - lx) ? c : a));
+        gesamt = { wert: zahl(b.text), box: b.r }; break;
+      }
+    }
+  }
+  return { seite: nr, kopf, zeilen: daten, lieferant, produkt, gesamt };
+}
+
+function bezeichnung(kopf, zellen) {
+  let name = (zellen[0] || "").replace(/\s+/g, " ").slice(0, 40);
+  const t = spalteFinden(kopf, "Tag");
+  if (t !== null && zellen[t]) name += `, Tag ${zellen[t]}`;
+  return name;
+}
+function gruppe(tab) {
+  if (!tab.lieferant) return `Seite ${tab.seite}`;
+  let g = tab.lieferant;
+  if (tab.produkt) g += " (" + tab.produkt.replace(/^\d+\s+/, "") + ")";
+  return `Seite ${tab.seite} – ${g}`;
+}
+
+// ------------------------------------------------------------------ Prüfen
+async function pruefen(bytes, dateiname, einst, fortschritt) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice(0) }).promise;
+  const tabellen = [], ansichten = {};
+  for (let s = 1; s <= doc.numPages; s++) {
+    if (fortschritt) fortschritt(s, doc.numPages);
+    const page = await doc.getPage(s);
+    const roh = await seiteRoh(page);
+    ansichten[s] = roh.vp;
+    const t = seiteAuswerten(roh, s, einst);
+    if (t && t.zeilen.length) tabellen.push(t);
+  }
+  const abw = [], hinweise = [...einst.regelFehler];
+  if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
+  const melde = (tab, ort, name, regel, text, stellen, art = "fehler") =>
+    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art });
+  const benutzt = Object.fromEntries(einst.regeln.map(r => [r.name, 0]));
+  for (const tab of tabellen) {
+    for (const regel of einst.regeln) {
+      const idx = regel.spalten.map(s => spalteFinden(tab.kopf, s));
+      if (idx.includes(null)) continue;
+      for (const z of tab.zeilen) {
+        const roh = idx.map(i => z.zellen[i] || ""), werte = roh.map(zahl), stellen = idx.map(i => z.boxen[i]);
+        const ort = `Seite ${tab.seite}, Zeile ${z.nr}`, name = bezeichnung(tab.kopf, z.zellen);
+        const kaputt = roh.map((r, k) => [regel.spalten[k], r, werte[k]]).filter(([, r, w]) => w === null && !leer(r));
+        if (kaputt.length) { for (const [sp, r] of kaputt) melde(tab, ort, name, regel.name, `${sp} ist keine lesbare Zahl: „${r}“`, stellen); continue; }
+        if (werte.some(w => w === null)) continue;
+        benutzt[regel.name]++;
+        let ok, l, r;
+        try { [ok, l, r] = regel.pruefe(werte, einst.toleranz); } catch (ex) { ok = false; l = r = null; }
+        if (ok) continue;
+        let t;
+        if (l === null) t = "Teilung durch 0";
+        else if (regel.zeichen === "=") t = `${regel.linksText} steht mit ${fmt(l)} drin, ${regel.rechtsText} ergibt aber ${fmt(r)} (Differenz ${fmt(l - r)})`;
+        else if (regel.spalten.length === 1) t = `${regel.spalten[0]} = ${roh[0]}`;
+        else t = `${regel.linksText} ist ${fmt(l)}, sollte aber ${regel.zeichen} ${zahl(regel.rechtsText) !== null ? regel.rechtsText : regel.rechtsText + " (" + fmt(r) + ")"} sein`;
+        melde(tab, ort, name, regel.name, t, stellen);
+      }
+    }
+  }
+  // Auszahlung je Lieferant
+  if (einst.auszSpalte && (einst.auszGrenze !== null || einst.auszFaktor)) {
+    const bloecke = [];
+    for (const tab of tabellen) {
+      const b = bloecke[bloecke.length - 1];
+      if (b && tab.lieferant && b[0].lieferant === tab.lieferant && b[0].produkt === tab.produkt && !b[b.length - 1].gesamt) b.push(tab);
+      else bloecke.push([tab]);
+    }
+    const summen = [];
+    for (const b of bloecke) {
+      const mitG = [...b].reverse().find(t => t.gesamt);
+      if (mitG) summen.push([mitG.gesamt.wert, mitG.gesamt.box, mitG]);
+      else {
+        const i = spalteFinden(b[0].kopf, einst.auszSpalte);
+        if (i !== null) summen.push([b.flatMap(t => t.zeilen).reduce((s, z) => s + (zahl(z.zellen[i]) || 0), 0), null, b[b.length - 1]]);
+      }
+    }
+    let massstab = null;
+    if (einst.auszFaktor && summen.length >= 3) {
+      const top = summen.map(x => x[0]).sort((a, b) => b - a).slice(0, 10), m = Math.floor(top.length / 2);
+      massstab = top.length % 2 ? top[m] : (top[m - 1] + top[m]) / 2;
+    }
+    for (const [summe, box, letzte] of summen) {
+      if (massstab && massstab > 0 && summe > einst.auszFaktor * massstab)
+        melde(letzte, `Seite ${letzte.seite}`, "Gesamt", "Auszahlung unplausibel hoch",
+              `Auszahlung gesamt ${fmt(summe)} € ist rund ${Math.round(summe / massstab)}-mal so hoch wie bei den großen Lieferanten üblich (ca. ${fmt(massstab)} €)`, [box]);
+      else if (einst.auszGrenze !== null && summe > einst.auszGrenze)
+        melde(letzte, `Seite ${letzte.seite}`, "Gesamt", "Auszahlung hoch", `Auszahlung gesamt ${fmt(summe)} € (über ${fmt(einst.auszGrenze)} €)`, [box], "ansehen");
+    }
+  }
+  for (const [name, n] of Object.entries(benutzt)) {
+    if (n === 0 && tabellen.length) {
+      const r = einst.regeln.find(x => x.name === name);
+      hinweise.push(`Regel „${name}“ wurde nie angewendet. Gesucht: ${r.spalten.map(s => `[${s}]`).join(", ")}. Stimmen die Spaltennamen genau?`);
+    }
+  }
+  const spaltenTexte = [];
+  for (const t of tabellen) {
+    const s = t.kopf.map(k => `[${k.replace(/\s+/g, " ")}]`).join(" | ");
+    if (!spaltenTexte.some(x => x.endsWith(s))) spaltenTexte.push(`Seite ${t.seite}: ${s}`);
+  }
+  const zahlen = o => (o.match(/\d+/g) || []).map(Number);
+  abw.sort((a, b) => a.seite - b.seite || (a.name === "Gesamt") - (b.name === "Gesamt") || (zahlen(a.ort)[1] || 0) - (zahlen(b.ort)[1] || 0));
+  return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, seiten: doc.numPages,
+           lieferanten: new Set(tabellen.map(gruppe)).size, zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
+}
+
+// ------------------------------------------------------------------ Texte
+function liste(abw) {
+  const z = []; let akt = null;
+  for (const a of abw) {
+    if (a.gruppe !== akt) { akt = a.gruppe; z.push("", akt + ":"); }
+    z.push(a.name === "Gesamt" ? `  • ${a.text}` : `  • ${a.name}: ${a.regel} – ${a.text}`);
+  }
+  return z;
+}
+function abschnitte(abw) {
+  const f = abw.filter(a => a.art !== "ansehen"), an = abw.filter(a => a.art === "ansehen"), z = [];
+  if (f.length) z.push("", `Auffällig (${f.length}):`, ...liste(f));
+  if (an.length) z.push("", `Zum Ansehen, kein Fehler (${an.length}):`, ...liste(an));
+  return z;
+}
+function mailText(erg, einst) {
+  const n = erg.abweichungen.length, heute = new Date().toLocaleDateString("de-DE");
+  const ers = s => s.replace(/\{datei\}/g, erg.datei).replace(/\{anzahl\}/g, n).replace(/\{datum\}/g, heute);
+  const betreff = ers(einst.betreff);
+  const z = [textNl(einst.anrede), "", ers(textNl(einst.einleitung)), ...abschnitte(erg.abweichungen), "", textNl(einst.schluss)];
+  return [betreff, z.join("\n")];
+}
+
+// ------------------------------------------------------------------ Markierte PDF
+async function markiertePdf(bytes, erg) {
+  const { PDFDocument, rgb } = PDFLib;
+  const doc = await PDFDocument.load(bytes.slice(0), { ignoreEncryption: true });
+  for (const a of erg.abweichungen) {
+    const vp = erg.ansichten[a.seite], seite = doc.getPage(a.seite - 1), ansehen = a.art === "ansehen";
+    for (const b of a.stellen) {
+      if (!b) continue;
+      const p1 = vp.convertToPdfPoint(b.x0 - 1.5, b.y0 - 1), p2 = vp.convertToPdfPoint(b.x1 + 1.5, b.y1 + 1);
+      seite.drawRectangle({ x: Math.min(p1[0], p2[0]), y: Math.min(p1[1], p2[1]), width: Math.abs(p2[0] - p1[0]), height: Math.abs(p2[1] - p1[1]),
+        color: ansehen ? rgb(1, 0.82, 0.45) : rgb(1, 0.6, 0.6), opacity: 0.4,
+        borderColor: ansehen ? rgb(0.9, 0.5, 0) : rgb(0.85, 0, 0), borderWidth: 1.2, borderOpacity: 0.9 });
+    }
+  }
+  return await doc.save();
+}
+
+// ------------------------------------------------------------------ Oberfläche
+const $ = id => document.getElementById(id);
+const zustand = { ordner: null, bytes: null, erg: null, einst: null };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function zeigeErgebnis(erg) {
+  const f = erg.abweichungen.filter(a => a.art !== "ansehen"), an = erg.abweichungen.filter(a => a.art === "ansehen");
+  let h = `<p><b>${esc(erg.datei)}</b><br><span class="klein">Geprüft: ${erg.seiten} Seiten, ${erg.lieferanten} Abrechnungen, ${erg.zeilen} Tabellenzeilen</span></p>`;
+  h += f.length ? `<p class="status fehl">${f.length} Auffälligkeit${f.length === 1 ? "" : "en"}</p>` : `<p class="status ok">Keine Fehler gefunden.</p>`;
+  const block = (liste, klasse) => {
+    let s = "", akt = null;
+    for (const a of liste) {
+      if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
+      s += `<div class="eintrag ${klasse}">${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</div>`;
+    }
+    return s;
+  };
+  if (f.length) h += `<div class="abschnitt">Auffällig</div>` + block(f, "");
+  if (an.length) h += `<div class="abschnitt">Zum Ansehen (kein Fehler)</div>` + block(an, "ansehen");
+  if (erg.hinweise.length) h += `<details open><summary>Technische Hinweise</summary><ul>${erg.hinweise.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>`;
+  $("ergebnis").innerHTML = h;
+  $("spalten").textContent = erg.spalten.join("\n") || "(keine)";
+  const etwas = erg.abweichungen.length > 0;
+  for (const b of ["btnMarkiert", "btnKopieren", "btnMail"]) $(b).disabled = !etwas;
+  $("aktionInfo").textContent = "";
+  $("ergebnisKarte").hidden = false;
+}
+
+async function seitenbilder(erg) {
+  const ziel = $("seitenbilder"); ziel.innerHTML = "";
+  const seiten = [...new Set(erg.abweichungen.map(a => a.seite))].slice(0, 30);
+  for (const s of seiten) {
+    const page = await erg.doc.getPage(s), skala = 1.6, vp = page.getViewport({ scale: skala });
+    const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+    const ctx = c.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    for (const a of erg.abweichungen.filter(a => a.seite === s)) {
+      for (const b of a.stellen) {
+        if (!b) continue;
+        const ansehen = a.art === "ansehen";
+        ctx.fillStyle = ansehen ? "rgba(255,200,90,.35)" : "rgba(255,90,90,.30)";
+        ctx.strokeStyle = ansehen ? "#e07b00" : "#c62828"; ctx.lineWidth = 2;
+        const x = (b.x0 - 1.5) * skala, y = (b.y0 - 1) * skala, w = (b.x1 - b.x0 + 3) * skala, hh = (b.y1 - b.y0 + 2) * skala;
+        ctx.fillRect(x, y, w, hh); ctx.strokeRect(x, y, w, hh);
+      }
+    }
+    const d = document.createElement("div"); d.className = "seitenbild";
+    d.innerHTML = `<div class="klein">Seite ${s}</div>`; d.appendChild(c); ziel.appendChild(d);
+  }
+}
+
+async function datePruefen(bytes, name) {
+  $("ergebnisKarte").hidden = false;
+  $("ergebnis").innerHTML = `<p>Prüfe ${esc(name)} …</p>`;
+  $("seitenbilder").innerHTML = "";
+  try {
+    const einst = einstellungenLaden();
+    const erg = await pruefen(bytes, name, einst, (s, n) => { $("ergebnis").innerHTML = `<p>Prüfe ${esc(name)} … Seite ${s} von ${n}</p>`; });
+    Object.assign(zustand, { bytes, erg, einst });
+    zeigeErgebnis(erg);
+    document.title = "PDF-Prüfer – fertig";
+    await seitenbilder(erg);
+  } catch (ex) {
+    console.error(ex);
+    $("ergebnis").innerHTML = `<p class="fehl">Fehler beim Prüfen von ${esc(name)}: ${esc(ex.message || ex)}</p>`;
+    document.title = "PDF-Prüfer – Fehler";
+  }
+}
+
+// Datei wählen / ziehen
+$("btnDatei").onclick = () => $("dateiInput").click();
+$("dateiInput").onchange = async (e) => { const f = e.target.files[0]; if (f) await datePruefen(new Uint8Array(await f.arrayBuffer()), f.name); e.target.value = ""; };
+const ab = $("ablage");
+ab.ondragover = e => { e.preventDefault(); ab.classList.add("drueber"); };
+ab.ondragleave = () => ab.classList.remove("drueber");
+ab.ondrop = async e => { e.preventDefault(); ab.classList.remove("drueber"); const f = [...e.dataTransfer.files].find(f => /\.pdf$/i.test(f.name)); if (f) await datePruefen(new Uint8Array(await f.arrayBuffer()), f.name); };
+
+// Ordner (Edge/Chrome): merken in IndexedDB
+const idb = () => new Promise((ok, f) => { const r = indexedDB.open("pdfpruefer", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => f(r.error); });
+async function merke(k, v) { try { const d = await idb(); d.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch (e) {} }
+async function hole(k) { try { const d = await idb(); return await new Promise(ok => { const r = d.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); } catch (e) { return null; } }
+
+async function neuestePdf(dir) {
+  let beste = null;
+  for await (const h of dir.values()) {
+    if (h.kind !== "file" || !/\.pdf$/i.test(h.name) || h.name.replace(/\.pdf$/i, "").endsWith(ERGEBNIS_ENDUNG)) continue;
+    const f = await h.getFile();
+    if (!beste || f.lastModified > beste.lastModified) beste = f;
+  }
+  return beste;
+}
+async function ordnerAnzeigen() {
+  const d = zustand.ordner;
+  if (!d) { $("ordnerInfo").textContent = window.showDirectoryPicker ? "Noch kein Ordner gewählt." : "Dieser Browser kann keinen Ordner öffnen – bitte „Andere Datei wählen …“ nehmen (oder Edge/Chrome)."; $("btnNeueste").disabled = true; return; }
+  let erlaubt = (await d.queryPermission({ mode: "read" })) === "granted";
+  if (!erlaubt) { $("ordnerInfo").innerHTML = `Ordner „${esc(d.name)}“ – bitte auf „Neueste Datei prüfen“ klicken und den Zugriff erlauben.`; $("btnNeueste").disabled = false; return; }
+  const f = await neuestePdf(d);
+  $("ordnerInfo").innerHTML = f ? `Ordner „${esc(d.name)}“ · neueste Datei: <b>${esc(f.name)}</b> (geändert ${new Date(f.lastModified).toLocaleString("de-DE")})` : `Ordner „${esc(d.name)}“ · keine PDF gefunden.`;
+  $("btnNeueste").disabled = !f;
+}
+$("btnOrdner").onclick = async () => {
+  if (!window.showDirectoryPicker) { alert("Dieser Browser kann keinen Ordner öffnen. Bitte Edge oder Chrome nehmen – oder „Andere Datei wählen …“."); return; }
+  try { zustand.ordner = await window.showDirectoryPicker({ id: "pdfpruefer", mode: "read" }); await merke("ordner", zustand.ordner); await ordnerAnzeigen(); } catch (e) { /* abgebrochen */ }
+};
+$("btnNeueste").onclick = async () => {
+  const d = zustand.ordner; if (!d) return;
+  if ((await d.queryPermission({ mode: "read" })) !== "granted" && (await d.requestPermission({ mode: "read" })) !== "granted") return;
+  await ordnerAnzeigen();
+  const f = await neuestePdf(d); if (f) await datePruefen(new Uint8Array(await f.arrayBuffer()), f.name);
+};
+
+// Ergebnis-Knöpfe
+function herunterladen(daten, name, typ) {
+  const url = URL.createObjectURL(new Blob([daten], { type: typ }));
+  const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+$("btnMarkiert").onclick = async () => {
+  const name = zustand.erg.datei.replace(/\.pdf$/i, "") + ERGEBNIS_ENDUNG + ".pdf";
+  herunterladen(await markiertePdf(zustand.bytes, zustand.erg), name, "application/pdf");
+  $("aktionInfo").textContent = `Gespeichert als „${name}“ (Ordner „Downloads“).`;
+};
+async function kopieren(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok; }
+}
+$("btnKopieren").onclick = async () => {
+  const [betreff, text] = mailText(zustand.erg, zustand.einst);
+  $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
+};
+$("btnMail").onclick = async () => {
+  const [betreff, text] = mailText(zustand.erg, zustand.einst), e = zustand.einst;
+  await kopieren(text);
+  const kurz = text.length < 1500 ? text : text.slice(0, 1400) + "\n…\n(vollständiger Text ist in der Zwischenablage: Strg+V)";
+  const q = [["cc", e.kopie], ["subject", betreff], ["body", kurz]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  location.href = `mailto:${encodeURIComponent(e.empfaenger)}?${q}`;
+  $("aktionInfo").textContent = "Entwurf im Mailprogramm geöffnet (Text auch in der Zwischenablage). Die markierte PDF bitte selbst anhängen.";
+};
+
+// Einstellungen
+function einstAnzeigen() { $("einstellungenText").value = localStorage.getItem("pdfpruefer.einstellungen") || standardText(); }
+$("btnSpeichern").onclick = () => {
+  localStorage.setItem("pdfpruefer.einstellungen", $("einstellungenText").value);
+  const e = einstellungenLaden();
+  $("einstInfo").textContent = e.regelFehler.length ? "Gespeichert, aber: " + e.regelFehler.join(" ") : `Gespeichert (${e.regeln.length} Regeln).`;
+};
+$("btnStandard").onclick = () => { localStorage.removeItem("pdfpruefer.einstellungen"); einstAnzeigen(); $("einstInfo").textContent = "Standard wiederhergestellt."; };
+
+(async () => {
+  einstAnzeigen();
+  zustand.ordner = await hole("ordner");
+  try { await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
+})();
+window.__pdfpruefer = { pruefen, einstellungenLaden, mailText, markiertePdf, zahl, seiteRoh, seiteAuswerten };
+</script>
+</body>
+</html>

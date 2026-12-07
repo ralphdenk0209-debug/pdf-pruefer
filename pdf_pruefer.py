@@ -339,7 +339,10 @@ def _seite_nach_position(seite, einst):
                     and lab["r"].y1 - 2 <= z["r"].y0 <= lab["r"].y1 + 30
                     and z["r"].x1 > lab["r"].x0 - 25 and z["r"].x0 < lab["r"].x1 + 25]
             if kand:
-                b = min(kand, key=lambda z: z["r"].y0)
+                # nächste Zeile unter dem Wort, darin der Wert, der am genauesten darunter steht
+                y = min(z["r"].y0 for z in kand)
+                lx = (lab["r"].x0 + lab["r"].x1) / 2
+                b = min((z for z in kand if z["r"].y0 <= y + 2), key=lambda z: abs((z["r"].x0 + z["r"].x1) / 2 - lx))
                 gesamt = {"wert": zahl(b["text"]), "box": tuple(b["r"])}
                 break
     return {"seite": seite.number + 1, "kopf": kopf, "zeilen": daten,
