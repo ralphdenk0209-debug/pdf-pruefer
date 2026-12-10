@@ -140,6 +140,8 @@
       <input id="vtName" type="text" hidden>
       <label class="feld">Labor-Adresse je Werk (mehrere mit ; trennen). Neue Werke aus geprüften PDFs kommen von selbst dazu.</label>
       <div id="vtWerke"></div>
+      <div class="reihe" style="margin-top:6px"><input id="werkNrNeu" type="text" placeholder="Werk-Nr. (z. B. 100036)" style="width:170px">
+        <input id="werkNameNeu" type="text" placeholder="Name des Werks" style="width:220px"><button id="werkNeu">Werk hinzufügen</button></div>
       <label class="feld">Standard-Adresse, wenn beim Werk nichts steht</label><input id="vtAn" type="text" placeholder="labor@beispiel.de">
       <label class="feld">Kopie (Standard)</label><input id="vtKopie" type="text">
       <label class="feld">Betreff</label><input id="vtBetreff" type="text">
@@ -1129,11 +1131,21 @@ function vtFuellen() {
   $("vtName").value = v.name; $("vtAn").value = v.an || ""; $("vtKopie").value = v.kopie || ""; $("vtBetreff").value = v.betreff || ""; $("vtText").value = v.text || "";
   const regeln = [...einstellungenLaden().regeln.map(r => r.name), AUSZ_REGEL];
   $("vtRegeln").innerHTML = regeln.map(r => `<label><input type="checkbox" value="${esc(r)}"${(v.regeln || []).includes(r) ? " checked" : ""}> ${esc(r)}</label>`).join("");
+  vtWerkeZeigen();
+  $("vtInfo").textContent = ""; $("vtVorschauText").textContent = "";
+}
+function werkAdressenMerken() {   // Eingaben in der Werke-Liste ins Prüfbuch übernehmen
+  pb.labore = pb.labore || {};
+  for (const tr of document.querySelectorAll("#vtWerke tr[data-w]")) {
+    const l = pb.labore[tr.dataset.w]; if (!l) continue;
+    l.an = tr.querySelector(".wan").value.trim(); l.kopie = tr.querySelector(".wkopie").value.trim();
+  }
+}
+function vtWerkeZeigen() {
   const lab = Object.entries(pb.labore || {}).sort((x, y) => x[0].localeCompare(y[0]));
   $("vtWerke").innerHTML = !lab.length ? `<p class="klein">Noch keine Werke – erscheinen nach der ersten Prüfung einer PDF.</p>` :
     `<table class="pb"><tr><th>Werk</th><th>An</th><th>Kopie</th></tr>` + lab.map(([nr, l]) =>
       `<tr data-w="${esc(nr)}"><td style="white-space:nowrap">${esc(l.name || nr)}</td><td><input type="text" class="wan" value="${esc(l.an || "")}" placeholder="labor@…"></td><td><input type="text" class="wkopie" value="${esc(l.kopie || "")}"></td></tr>`).join("") + "</table>";
-  $("vtInfo").textContent = ""; $("vtVorschauText").textContent = "";
 }
 $("vtWahl").onchange = () => { vtAktiv = +$("vtWahl").value; vtFuellen(); };
 for (const id of ["vtBetreff", "vtText"]) $(id).addEventListener("focus", () => { vtFeld = $(id); });
@@ -1142,12 +1154,17 @@ $("vtPlatzhalter").onclick = ev => {
   const f = vtFeld || $("vtText"), p = f.selectionStart ?? f.value.length, q = f.selectionEnd ?? p;
   f.value = f.value.slice(0, p) + b.dataset.ph + f.value.slice(q); f.focus(); f.selectionStart = f.selectionEnd = p + b.dataset.ph.length;
 };
+$("werkNeu").onclick = async () => {
+  const nr = $("werkNrNeu").value.trim(), name = $("werkNameNeu").value.trim();
+  if (!/^\d{3,}$/.test(nr)) { $("vtInfo").textContent = "Bitte die Werk-Nummer eintragen (steht in der PDF vor dem Werksnamen, z. B. 100036)."; return; }
+  werkAdressenMerken();
+  if (!pb.labore[nr]) pb.labore[nr] = { name: name ? `${nr} ${name}` : nr, an: "", kopie: "" };
+  else if (name) pb.labore[nr].name = `${nr} ${name}`;
+  await pbSpeichern(); vtWerkeZeigen(); $("werkNrNeu").value = $("werkNameNeu").value = "";
+  $("vtInfo").textContent = "Werk angelegt – jetzt die Adresse eintragen und „Speichern“.";
+};
 $("vtSpeichern").onclick = async () => {
-  pb.labore = pb.labore || {};
-  for (const tr of document.querySelectorAll("#vtWerke tr[data-w]")) {
-    const l = pb.labore[tr.dataset.w]; if (!l) continue;
-    l.an = tr.querySelector(".wan").value.trim(); l.kopie = tr.querySelector(".wkopie").value.trim();
-  }
+  werkAdressenMerken();
   const v = pb.verteiler[vtAktiv], name = $("vtName").value.trim() || "Verteiler";
   if (pb.verteiler.some((x, i) => i !== vtAktiv && x.name === name)) { $("vtInfo").textContent = "Diesen Namen gibt es schon."; return; }
   const regeln = [...$("vtRegeln").querySelectorAll("input:checked")].map(x => x.value);
@@ -1290,8 +1307,9 @@ function pbPruefungEintragen(erg) {
   const jetzt = new Date().toISOString();
   pb.dateien[erg.datei] = { geprueft: jetzt, seiten: erg.seiten, funde: erg.abweichungen.length };
   pb.labore = pb.labore || {};
-  for (const w of erg.werke || []) if (!pb.labore[werkNr(w)]) pb.labore[werkNr(w)] = { name: w, an: "", kopie: "" };
-  vtFuellen();
+  werkAdressenMerken();
+  for (const w of erg.werke || []) { const n = werkNr(w); if (!pb.labore[n]) pb.labore[n] = { name: w, an: "", kopie: "" }; else if (/^\d+$/.test(pb.labore[n].name || "")) pb.labore[n].name = w; }
+  vtWerkeZeigen();
   for (const a of erg.abweichungen) {
     const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
     if (pb.funde[id]) Object.assign(pb.funde[id], daten);
