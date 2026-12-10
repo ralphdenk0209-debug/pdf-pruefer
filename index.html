@@ -631,38 +631,19 @@ function datenspalten(gruppen, spalten) {
   };
 }
 
-function seiteAuswerten(roh, nr, einst) {
-  const { zeilen, linien } = roh;
-  const hoch = zeilen.filter(z => z.quer);
-  if (hoch.length < 3) return null;
-  const oben = Math.min(...hoch.map(z => z.r.y0)), unten = Math.max(...hoch.map(z => z.r.y1));
-  let ende = Infinity;
-  if (einst.stoppwort) {
-    const st = zeilen.filter(z => !z.quer && z.r.y0 > unten && schluessel(z.text).includes(schluessel(einst.stoppwort))).map(z => z.r.y0);
-    if (st.length) ende = Math.min(...st);
-  }
-  const ws = roh.woerter.filter(w => w.y0 >= unten - 1 && w.y1 <= ende + 1).sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
-  let reihen = [];
-  for (const w of ws) {
-    const ym = (w.y0 + w.y1) / 2, h = w.y1 - w.y0, r = reihen[reihen.length - 1];
-    if (r && Math.abs(ym - r.ym) < h * 0.5) r.w.push(w); else reihen.push({ ym, w: [w] });
-  }
-  reihen = reihen.filter(r => /^\d{4,}$/.test(r.w.reduce((a, b) => (b.x0 < a.x0 ? b : a)).t));
-  const gruppen = wertGruppen(reihen);
+// Kopf einer Tabelle aus den hochkant stehenden Spaltennamen (und waagrechten wie „Rohstoff Preis“) bauen.
+// Zwei hochkant-Zeilen gehören nur dann zu einem Kopf (z. B. „E-Nr./ Ihre Nr.“), wenn sie dicht
+// nebeneinander stehen UND darunter dieselbe Werte-Spalte steht.
+function kopfBauen(band, zeilen, gruppen) {
   const gruppeBei = x => gruppen.findIndex(g => g.x0 - 1 <= x && x <= g.x1 + 1);
-
-  // Spaltenköpfe hochkant: zwei Zeilen gehören nur dann zu einem Kopf (z. B. „E-Nr./ Ihre Nr.“),
-  // wenn sie dicht nebeneinander stehen UND darunter dieselbe Werte-Spalte steht.
   const spalten = [];
-  for (const z of [...hoch].sort((a, b) => (a.r.x0 + a.r.x1) - (b.r.x0 + b.r.x1))) {
+  for (const z of [...band.hoch].sort((a, b) => (a.r.x0 + a.r.x1) - (b.r.x0 + b.r.x1))) {
     const cx = (z.r.x0 + z.r.x1) / 2, br = breite(z.r), s = spalten[spalten.length - 1], g = gruppeBei(cx);
     if (s && s.hoch && Math.abs(cx - s.letzt) < 1.4 * br && g >= 0 && g === s.g) {
       s.text += " " + z.text; s.r = vereinige(s.r, z.r); s.cx = (s.r.x0 + s.r.x1) / 2; s.letzt = cx;
     } else spalten.push({ text: z.text, r: { ...z.r }, cx, hoch: true, g, letzt: cx });
   }
-  const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
-  const kopfOben = ueber.length ? Math.max(...ueber) : oben - 30;
-  const waag = zeilen.filter(z => !z.quer && z.r.y0 >= kopfOben - 1 && z.r.y1 <= unten + 1).sort((a, b) => a.r.y0 - b.r.y0);
+  const waag = zeilen.filter(z => !z.quer && z.r.y0 >= band.kopfOben - 1 && z.r.y1 <= band.unten + 1).sort((a, b) => a.r.y0 - b.r.y0);
   for (const z of waag) {
     const cx = (z.r.x0 + z.r.x1) / 2;
     const s = spalten.find(s => !s.hoch && s.r.x0 - 2 <= cx && cx <= s.r.x1 + 2);
@@ -671,34 +652,94 @@ function seiteAuswerten(roh, nr, einst) {
   }
   spalten.sort((a, b) => a.cx - b.cx);
   for (const s of spalten) s.cx = (s.r.x0 + s.r.x1) / 2;
-  const kopf = spalten.map(s => s.text);
-  const spalteVon = datenspalten(gruppen, spalten);
-  const daten = reihen.map((r, i) => {
-    const zellen = kopf.map(() => ""), boxen = kopf.map(() => null);
-    for (const w of [...r.w].sort((a, b) => a.x0 - b.x0)) {
-      const k = spalteVon(w);
-      zellen[k] = (zellen[k] + " " + w.t).trim();
-      boxen[k] = boxen[k] ? vereinige(boxen[k], w) : R(w.x0, w.y0, w.x1, w.y1);
-    }
-    return { nr: i + 1, zellen, boxen };
+  return spalten;
+}
+// Eine Seite kann mehrere Tabellen haben (je Werk ein eigener Kopf) und oben Zeilen, die zur
+// Tabelle der Vorseite gehören. „vorher“ = letzte Tabelle davor (Lieferant, Werk, Spalten).
+function seiteAuswerten(roh, nr, einst, vorher) {
+  const { zeilen, linien } = roh;
+  // 1) Köpfe finden: hochkant-Zeilen, deren Unterkanten auf einer Höhe liegen, bilden einen Kopf
+  const baender = [];
+  for (const z of zeilen.filter(z => z.quer).sort((a, b) => a.r.y1 - b.r.y1)) {
+    const b = baender[baender.length - 1];
+    if (b && z.r.y1 - b.y1 < 14) { b.hoch.push(z); b.y1 = Math.max(b.y1, z.r.y1); } else baender.push({ hoch: [z], y1: z.r.y1 });
+  }
+  const koepfe = baender.filter(b => b.hoch.length >= 3).map(b => {
+    const oben = Math.min(...b.hoch.map(z => z.r.y0)), unten = Math.max(...b.hoch.map(z => z.r.y1));
+    const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
+    return { hoch: b.hoch, oben, unten, kopfOben: ueber.length ? Math.max(...ueber) : oben - 30 };
   });
-  const kz = zeilen.filter(z => !z.quer && z.r.y1 < oben && /^\d{5,}\s+\S/.test(z.text)).sort((a, b) => a.r.y0 - b.r.y0);
-  const lieferant = kz[0] ? kz[0].text : "", produkt = kz[1] ? kz[1].text : "";
-  let gesamt = null;
-  if (einst.auszSpalte) {
-    for (const lab of zeilen.filter(z => !z.quer && z.r.y0 >= (isFinite(ende) ? ende : unten) - 2 && schluessel(z.text) === schluessel(einst.auszSpalte))) {
+  if (!koepfe.length && !(vorher && vorher.spalten)) return [];
+  const imKopf = (y0, y1) => koepfe.some(k => y1 > k.kopfOben - 1 && y0 < k.unten + 1);
+  // 2) Datenzeilen der ganzen Seite: links eine Nummer, mindestens 4 Zahlen (Lieferantenzeile hat weniger)
+  const ws = roh.woerter.filter(w => !imKopf(w.y0, w.y1)).sort((a, b) => (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2 || a.x0 - b.x0);
+  let reihen = [];
+  for (const w of ws) {
+    const ym = (w.y0 + w.y1) / 2, h = w.y1 - w.y0, r = reihen[reihen.length - 1];
+    if (r && Math.abs(ym - r.ym) < h * 0.5) r.w.push(w); else reihen.push({ ym, w: [w] });
+  }
+  reihen = reihen.filter(r => r.w.filter(w => /\d/.test(w.t)).length >= 4 && /^\d{4,}$/.test(r.w.reduce((a, b) => (b.x0 < a.x0 ? b : a)).t));
+  const stopp = einst.stoppwort ? zeilen.filter(z => !z.quer && schluessel(z.text).includes(schluessel(einst.stoppwort))).map(z => z.r.y0) : [];
+  // 3) Abschnitte: oben (vor dem ersten Kopf) und je Kopf bis zum nächsten Kopf oder Tabellenende
+  const abschnitte = [];
+  const grenzen = koepfe.map(k => k.kopfOben);
+  const ab0 = { kopf: null, von: -Infinity, bis: koepfe.length ? koepfe[0].kopfOben : Infinity };
+  abschnitte.push(ab0);
+  koepfe.forEach((k, i) => abschnitte.push({ kopf: k, von: k.unten, bis: i + 1 < koepfe.length ? grenzen[i + 1] : Infinity }));
+  for (const a of abschnitte) {
+    const st = stopp.filter(y => y > a.von && y < a.bis); if (st.length) a.bis = Math.min(...st);
+    a.reihen = reihen.filter(r => r.ym > a.von && r.ym < a.bis);
+  }
+  // Namenszeilen (Lieferant, Produkt, Werk): Nummer + Name, nicht Teil einer Datenzeile
+  const namen = zeilen.filter(z => !z.quer && /^\d{5,}\s+\S*[A-Za-zÄÖÜäöüß]/.test(z.text) && !imKopf(z.r.y0, z.r.y1)
+                                   && !reihen.some(r => r.ym > z.r.y0 && r.ym < z.r.y1)).sort((a, b) => a.r.y0 - b.r.y0);
+  let ctx = vorher ? { lieferant: vorher.lieferant, produkt: vorher.produkt, werk: vorher.werk, kopfzeilen: vorher.kopfzeilen } : { lieferant: "", produkt: "", werk: "", kopfzeilen: [] };
+  let spaltenVorlage = vorher ? vorher.spalten : null;
+  const tabs = []; let zaehler = 0, davorBis = -Infinity;
+  for (const a of abschnitte) {
+    let neu = false;
+    if (a.kopf) {
+      // Zeilen zwischen der vorigen Tabelle und diesem Kopf: 2+ Namenszeilen = neuer Lieferant, 1 = neues Werk
+      const vz = namen.filter(z => z.r.y1 <= a.kopf.kopfOben + 1 && z.r.y0 >= davorBis - 1);
+      if (vz.length >= 2) {
+        neu = true;
+        ctx = { lieferant: vz[0].text, produkt: vz[1].text, werk: vz[2] ? vz[vz.length - 1].text : "",
+                kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 <= a.kopf.kopfOben + 1 && z.r.y0 >= davorBis - 1).map(z => z.text) };
+      } else if (vz.length === 1) ctx = { ...ctx, werk: vz[0].text };
+    }
+    davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
+    if (!a.reihen.length) { if (a.kopf) spaltenVorlage = kopfBauen(a.kopf, zeilen, []); continue; }
+    const gruppen = wertGruppen(a.reihen);
+    const spalten = a.kopf ? kopfBauen(a.kopf, zeilen, gruppen) : (koepfe.length ? kopfBauen(koepfe[0], zeilen, wertGruppen(abschnitte[1].reihen.length ? abschnitte[1].reihen : a.reihen)) : spaltenVorlage);
+    if (!spalten || !spalten.length) continue;
+    if (a.kopf) spaltenVorlage = spalten;
+    const kopf = spalten.map(s => s.text), spalteVon = datenspalten(gruppen, spalten);
+    const daten = a.reihen.map(r => {
+      const zellen = kopf.map(() => ""), boxen = kopf.map(() => null);
+      for (const w of [...r.w].sort((x, y) => x.x0 - y.x0)) {
+        const k = spalteVon(w);
+        zellen[k] = (zellen[k] + " " + w.t).trim();
+        boxen[k] = boxen[k] ? vereinige(boxen[k], w) : R(w.x0, w.y0, w.x1, w.y1);
+      }
+      return { nr: ++zaehler, zellen, boxen };
+    });
+    tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, gesamt: null });
+  }
+  // Auszahlung gesamt (unter „Durchschnittswerte“) gehört zur letzten Tabelle der Seite
+  if (einst.auszSpalte && tabs.length) {
+    const letzteDaten = Math.max(-Infinity, ...reihen.map(r => r.ym));
+    for (const lab of zeilen.filter(z => !z.quer && z.r.y0 >= letzteDaten && !imKopf(z.r.y0, z.r.y1) && schluessel(z.text) === schluessel(einst.auszSpalte))) {
       const kand = zeilen.filter(z => !z.quer && zahl(z.text) !== null && z.r.y0 >= lab.r.y1 - 2 && z.r.y0 <= lab.r.y1 + 30
                                       && z.r.x1 > lab.r.x0 - 25 && z.r.x0 < lab.r.x1 + 25);
       if (kand.length) {
         // nächste Zeile unter dem Wort, darin der Wert, der am genauesten darunter steht
         const y = Math.min(...kand.map(c => c.r.y0)), lx = (lab.r.x0 + lab.r.x1) / 2;
         const b = kand.filter(c => c.r.y0 <= y + 2).reduce((a, c) => (Math.abs((c.r.x0 + c.r.x1) / 2 - lx) < Math.abs((a.r.x0 + a.r.x1) / 2 - lx) ? c : a));
-        gesamt = { wert: zahl(b.text), box: b.r }; break;
+        tabs[tabs.length - 1].gesamt = { wert: zahl(b.text), box: b.r }; break;
       }
     }
   }
-  return { seite: nr, kopf, zeilen: daten, lieferant, produkt, gesamt,
-           kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 < oben).map(z => z.text) };
+  return tabs;
 }
 
 function bezeichnung(kopf, zellen) {
@@ -707,10 +748,11 @@ function bezeichnung(kopf, zellen) {
   if (t !== null && zellen[t]) name += `, Tag ${zellen[t]}`;
   return name;
 }
-function gruppe(tab) {
-  if (!tab.lieferant) return `Seite ${tab.seite}`;
+function gruppe(tab, mitWerk = true) {
+  if (!tab.lieferant) return `Seite ${tab.seite}` + (mitWerk && tab.werk ? ` – Werk ${tab.werk}` : "");
   let g = tab.lieferant;
   if (tab.produkt) g += " (" + tab.produkt.replace(/^\d+\s+/, "") + ")";
+  if (mitWerk && tab.werk) g += ` – Werk ${tab.werk}`;
   return `Seite ${tab.seite} – ${g}`;
 }
 
@@ -723,16 +765,15 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
     const page = await doc.getPage(s);
     const roh = await seiteRoh(page);
     ansichten[s] = roh.vp;
-    const t = seiteAuswerten(roh, s, einst);
-    if (t && t.zeilen.length) tabellen.push(t);
+    for (const t of seiteAuswerten(roh, s, einst, tabellen[tabellen.length - 1])) tabellen.push(t);
   }
   // Ausgeschlossene Lieferanten herausnehmen (Folgeseiten ohne Kopf gehören zum Lieferanten davor)
   const ausgelassen = new Map();
   const passt = text => einst.ausschliessen.some(a => /^\d+$/.test(a) ? new RegExp("^" + a + "(\\s|$)").test(text.trim()) : schluessel(text).includes(schluessel(a)));
   let raus = false;
   for (const t of [...tabellen]) {
-    if (t.lieferant) raus = t.kopfzeilen.some(passt);
-    if (raus) { const n = gruppe(t).replace(/^Seite \d+ – /, ""); ausgelassen.set(n, (ausgelassen.get(n) || 0) + 1); tabellen.splice(tabellen.indexOf(t), 1); }
+    if (t.neu) raus = t.kopfzeilen.some(passt);
+    if (raus) { const n = gruppe(t, false).replace(/^Seite \d+ – /, ""); ausgelassen.set(n, (ausgelassen.get(n) || new Set()).add(t.seite)); tabellen.splice(tabellen.indexOf(t), 1); }
   }
   const abw = [], hinweise = [...einst.regelFehler];
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
@@ -767,7 +808,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
     const bloecke = [];
     for (const tab of tabellen) {
       const b = bloecke[bloecke.length - 1];
-      if (b && tab.lieferant && b[0].lieferant === tab.lieferant && b[0].produkt === tab.produkt && !b[b.length - 1].gesamt) b.push(tab);
+      if (b && !tab.neu && !b[b.length - 1].gesamt) b.push(tab);
       else bloecke.push([tab]);
     }
     const summen = [];
@@ -808,8 +849,8 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   const kontrolle = tabellen.length ? { seite: tabellen[0].seite, kopf: tabellen[0].kopf, zeilen: tabellen[0].zeilen.slice(0, 3).map(z => z.zellen),
     regelSpalten: new Set(einst.regeln.flatMap(r => r.spalten.map(n => spalteFinden(tabellen[0].kopf, n))).filter(i => i !== null)) } : null;
   return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, kontrolle, seiten: doc.numPages,
-           ausgelassen: [...ausgelassen].map(([n, k]) => `${n.replace(/\s+/g, " ")} (${k} ${k === 1 ? "Seite" : "Seiten"})`),
-           lieferanten: new Set(tabellen.map(gruppe)).size, zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
+           ausgelassen: [...ausgelassen].map(([n, ss]) => [n, ss.size]).map(([n, k]) => `${n.replace(/\s+/g, " ")} (${k} ${k === 1 ? "Seite" : "Seiten"})`),
+           lieferanten: new Set(tabellen.map(t => t.lieferant + "|" + t.produkt)).size, zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
 }
 
 // ------------------------------------------------------------------ Texte
