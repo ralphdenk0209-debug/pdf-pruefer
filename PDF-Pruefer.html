@@ -695,9 +695,17 @@ function seiteAuswerten(roh, nr, einst, vorher) {
     const st = stopp.filter(y => y > a.von && y < a.bis); if (st.length) a.bis = Math.min(...st);
     a.reihen = reihen.filter(r => r.ym > a.von && r.ym < a.bis);
   }
-  // Namenszeilen (Lieferant, Produkt, Werk): Nummer + Name, nicht Teil einer Datenzeile
-  const namen = zeilen.filter(z => !z.quer && /^\d{5,}\s+\S*[A-Za-zÄÖÜäöüß]/.test(z.text) && !imKopf(z.r.y0, z.r.y1)
-                                   && !reihen.some(r => r.ym > z.r.y0 && r.ym < z.r.y1)).sort((a, b) => a.r.y0 - b.r.y0);
+  // Ganze Textzeilen außerhalb der Tabellen: alle Stücke auf einer Höhe, egal wie weit auseinander
+  // (in der PDF stehen Nummer und Name manchmal als getrennte Stücke, z. B. „120700“ … „VLOG Rohmilch OTG“)
+  const voll = [];
+  for (const z of zeilen.filter(z => !z.quer && !imKopf(z.r.y0, z.r.y1) && !reihen.some(r => r.ym > z.r.y0 && r.ym < z.r.y1)).sort((a, b) => a.r.x0 - b.r.x0)) {
+    const cy = (z.r.y0 + z.r.y1) / 2, h = z.r.y1 - z.r.y0;
+    const l = voll.find(l => Math.abs(l.cy - cy) < 0.4 * Math.max(h, l.r.y1 - l.r.y0));
+    if (l) { l.text += " " + z.text; l.r = vereinige(l.r, z.r); } else voll.push({ text: z.text, r: { ...z.r }, cy });
+  }
+  voll.sort((a, b) => a.r.y0 - b.r.y0);
+  // Namenszeilen (Lieferant, Produkt, Werk): Nummer + Name
+  const namen = voll.filter(z => /^\d{5,}\s+\S*[A-Za-zÄÖÜäöüß]/.test(z.text));
   let ctx = vorher ? { lieferant: vorher.lieferant, produkt: vorher.produkt, werk: vorher.werk, kopfzeilen: vorher.kopfzeilen } : { lieferant: "", produkt: "", werk: "", kopfzeilen: [] };
   let spaltenVorlage = vorher ? vorher.spalten : null;
   const tabs = []; let zaehler = 0, davorBis = -Infinity;
@@ -706,12 +714,13 @@ function seiteAuswerten(roh, nr, einst, vorher) {
     // Zeilen zwischen der vorigen Tabelle und diesem Kopf (ohne Kopf: bis zur ersten Datenzeile):
     // 2+ Namenszeilen = neuer Lieferant, 1 = neues Werk
     const grenze = a.kopf ? a.kopf.kopfOben : a.reihen.length ? Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))) : null;
+    const vortext = grenze === null ? [] : voll.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1).map(z => z.text);
     if (grenze !== null) {
       const vz = namen.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1);
       if (vz.length >= 2) {
         neu = true;
         ctx = { lieferant: vz[0].text, produkt: vz[1].text, werk: vz[2] ? vz[vz.length - 1].text : "",
-                kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1).map(z => z.text) };
+                kopfzeilen: vortext };
       } else if (vz.length === 1) ctx = { ...ctx, werk: vz[0].text };
     }
     davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
@@ -731,7 +740,7 @@ function seiteAuswerten(roh, nr, einst, vorher) {
       return { nr: ++zaehler, zellen, boxen };
     });
     const geld = spalten.filter(sp => GELD.test(sp.text)).map(sp => sp.r.x0);
-    tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, gesamt: null, preisX: geld.length ? Math.min(...geld) : null,
+    tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, vortext, gesamt: null, preisX: geld.length ? Math.min(...geld) : null,
                 datenUnten: Math.max(...reihen.flatMap(r => r.w.map(w => w.y1))) });
   }
   // Auszahlung gesamt (unter „Durchschnittswerte“) gehört zur letzten Tabelle der Seite
@@ -782,12 +791,13 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   let raus = false;
   for (const t of [...tabellen]) {
     if (t.neu) raus = t.kopfzeilen.some(passt);
+    if (t.vortext.some(passt)) raus = true;   // steht z. B. „Rohmilch“ direkt über dieser Tabelle, auch ohne erkannten neuen Lieferanten
     if (raus) { const n = gruppe(t, false).replace(/^Seite \d+ – /, ""); ausgelassen.set(n, (ausgelassen.get(n) || new Set()).add(t.seite)); tabellen.splice(tabellen.indexOf(t), 1); }
   }
   const abw = [], hinweise = [...einst.regelFehler];
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
   const melde = (tab, ort, name, regel, text, stellen, art = "fehler", zeile = null) =>
-    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null, preisX: tab.preisX, datenUnten: tab.datenUnten });
+    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null, kopftext: tab.kopfzeilen, preisX: tab.preisX, datenUnten: tab.datenUnten });
   const benutzt = Object.fromEntries(einst.regeln.map(r => [r.name, 0]));
   for (const tab of tabellen) {
     for (const regel of einst.regeln) {
@@ -1489,7 +1499,7 @@ async function detailZeigen(erg, a, nr) {
   const werte = a.zellen ? `<div class="klein">So hat das Programm diese Zeile gelesen (gelb = geprüfte Spalte). Steht ein Wert unter dem falschen Kopf, ist es ein Lesefehler – bitte Foto an Ralph.</div><div class="werte">` +
     a.kopf.map((k, j) => `<span class="${zustandSpalte(a, j) ? "regel" : ""}">${esc(k.replace(/€.*$/, "").trim())}: <b>${esc(a.zellen[j] || "–")}</b></span>`).join("") + "</div>" : "";
   d.innerHTML = `<div class="knoepfe"><button data-pbid="${id}" data-pbst="erledigt">✓ Erledigt</button><button data-pbid="${id}" data-pbst="kein">Kein Fehler (Lesefehler)</button>` +
-    `<button data-pbid="${id}" data-pbst="offen">Wieder offen</button></div>${antw}${verlauf}${werte}<div class="klein">Ausschnitt Seite ${a.seite} (lädt …)</div>`;
+    `<button data-pbid="${id}" data-pbst="offen">Wieder offen</button></div>${antw}${verlauf}${werte}${a.kopftext && a.kopftext.length ? `<div class="klein">Gelesen über der Tabelle (Lieferant/Produkt): <b>${esc(a.kopftext.join(" | "))}</b></div>` : ""}<div class="klein">Ausschnitt Seite ${a.seite} (lädt …)</div>`;
   const c = await seitenCanvas(erg, a), skala = c.skala, ys = a.stellen.filter(Boolean);
   const y0 = ys.length ? Math.max(0, (Math.min(...ys.map(b => b.y0)) - 60) * skala) : 0;
   const y1 = ys.length ? Math.min(c.height, (Math.max(...ys.map(b => b.y1)) + 45) * skala) : c.height;
