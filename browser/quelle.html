@@ -867,14 +867,15 @@ $("sucheFeld").oninput = pdfListeZeigen;
 $("pdfListe").onclick = async ev => { const z = ev.target.closest(".pdfzeile"); if (z) await pdfOeffnen(zustand.pdfs[+z.dataset.i]); };
 $("btnOrdner").onclick = async () => {
   if (!window.showDirectoryPicker) { alert("Dieser Browser kann keinen Ordner öffnen. Bitte Edge oder Chrome nehmen – oder „Andere Datei wählen …“."); return; }
-  try { zustand.ordner = await window.showDirectoryPicker({ id: "pdfpruefer", mode: "readwrite" }); } catch (e) { return; /* abgebrochen */ }
+  try { zustand.ordner = await window.showDirectoryPicker({ id: "pdfpruefer", mode: "read" }); } catch (e) { return; /* abgebrochen */ }
   await merke("ordner", zustand.ordner);
   await pbVerbinden(false); await ordnerAnzeigen();
 };
 $("btnNeueste").onclick = async () => {
   const d = zustand.ordner; if (!d) return;
-  if (!(await ordnerRecht("readwrite", true)) && !(await ordnerRecht("read", true))) return;
-  await pbVerbinden(false); await ordnerAnzeigen();
+  if (!(await ordnerRecht("read", true))) return;
+  if (pbZugriff.handle && !pbZugriff.ok) await pbVerbinden(true);   // im selben Klick das Prüfbuch mit freigeben
+  await ordnerAnzeigen();
   if (zustand.pdfs && zustand.pdfs[0]) await pdfOeffnen(zustand.pdfs[0]);
 };
 
@@ -975,7 +976,7 @@ $("btnKopieren").onclick = async () => {
   $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
 };
 // ------------------------------------------------------------------ Prüfbuch (bleibt erhalten: Datei im PDF-Ordner + Kopie im Browser)
-const PB_DATEI = "pruefbuch.json", PB_SICHERUNG = "pruefbuch-sicherung.json", AUSZ_REGEL = "Auszahlung je Lieferant";
+const PB_NAME = "PDF-Prüfer Prüfbuch.json", PB_ALT = "pruefbuch.json", AUSZ_REGEL = "Auszahlung je Lieferant";
 const ST_TEXT = { offen: "", angefragt: "✉ angefragt", antwort: "↩ Antwort da", erledigt: "✓ erledigt", kein: "kein Fehler" };
 function standardVerteiler() {
   return [
@@ -989,7 +990,7 @@ function standardVerteiler() {
 }
 const pbLeer = () => ({ version: 1, naechsteNr: 1, geaendert: "", dateien: {}, funde: {}, verteiler: standardVerteiler() });
 let pb = pbLeer();
-const pbZugriff = { datei: false };
+const pbZugriff = { handle: null, ok: false };   // Prüfbuch-Datei (z. B. auf dem Desktop)
 function pbAusText(t) {
   try {
     const o = JSON.parse(t);
@@ -1003,37 +1004,56 @@ async function ordnerRecht(modus, fragen) {
   try { let r = await d.queryPermission({ mode: modus }); if (r !== "granted" && fragen) r = await d.requestPermission({ mode: modus }); return r === "granted"; }
   catch (e) { return false; }
 }
-async function pbDateiLesen() {
-  try { return pbAusText(await (await (await zustand.ordner.getFileHandle(PB_DATEI)).getFile()).text()); } catch (e) { return null; }
+const PB_TYPEN = [{ description: "Prüfbuch", accept: { "application/json": [".json"] } }];
+async function pbRecht(h, fragen) {
+  try { let r = await h.queryPermission({ mode: "readwrite" }); if (r !== "granted" && fragen) r = await h.requestPermission({ mode: "readwrite" }); return r === "granted"; }
+  catch (e) { return false; }
 }
-// Prüfbuch-Datei im Ordner öffnen; die neuere Fassung (Datei oder Browser) gilt
+async function pbHandleLesen(h) { try { return pbAusText(await (await h.getFile()).text()); } catch (e) { return null; } }
+function pbUebernehmen(f) { pb = f; try { localStorage.setItem("pdfpruefer.pruefbuch", JSON.stringify(pb)); } catch (e) {} }
+// Prüfbuch-Datei verbinden; die neuere Fassung (Datei oder Browser) gilt
 async function pbVerbinden(fragen) {
-  pbZugriff.datei = await ordnerRecht("readwrite", fragen);
-  if (pbZugriff.datei) {
-    const f = await pbDateiLesen();
-    if (f && (f.geaendert || "") >= (pb.geaendert || "")) { pb = f; localStorage.setItem("pdfpruefer.pruefbuch", JSON.stringify(pb)); }
-    else await pbSpeichern();
+  const h = pbZugriff.handle;
+  pbZugriff.ok = !!h && await pbRecht(h, fragen);
+  if (pbZugriff.ok) {
+    const f = await pbHandleLesen(h);
+    if (f && (f.geaendert || "") >= (pb.geaendert || "")) pbUebernehmen(f); else await pbSpeichern();
   }
+  // früheres Prüfbuch im PDF-Ordner (Fassung vom 10.12.) einmal übernehmen, wenn es neuer ist
+  try {
+    if (zustand.ordner && (await zustand.ordner.queryPermission({ mode: "read" })) === "granted") {
+      const alt = pbAusText(await (await (await zustand.ordner.getFileHandle(PB_ALT)).getFile()).text());
+      if (alt && (alt.geaendert || "") > (pb.geaendert || "")) { pbUebernehmen(alt); await pbSpeichern(); }
+    }
+  } catch (e) {}
   pbAnzeigen(); vtFuellen();
   if (zustand.erg) zeigeErgebnis(zustand.erg);
+}
+async function pbAnlegen() {
+  if (!window.showSaveFilePicker) { alert("Dieser Browser kann keine Datei anlegen. Bitte Edge oder Chrome nehmen."); return; }
+  let h; try { h = await window.showSaveFilePicker({ suggestedName: PB_NAME, startIn: "desktop", types: PB_TYPEN }); } catch (e) { return; }
+  const vorhanden = await pbHandleLesen(h);   // eine vorhandene Datei überschreiben wir nicht blind
+  if (vorhanden && (vorhanden.geaendert || "") > (pb.geaendert || "")) pbUebernehmen(vorhanden);
+  pbZugriff.handle = h; await merke("pbdatei", h); await pbVerbinden(true);
+}
+async function pbOeffnen() {
+  if (!window.showOpenFilePicker) { alert("Dieser Browser kann keine Datei öffnen. Bitte Edge oder Chrome nehmen."); return; }
+  let h; try { [h] = await window.showOpenFilePicker({ startIn: "desktop", types: PB_TYPEN }); } catch (e) { return; }
+  const f = await pbHandleLesen(h);
+  if (!f) { alert("Das ist kein Prüfbuch."); return; }
+  pbUebernehmen(f); pbZugriff.handle = h; await merke("pbdatei", h); await pbVerbinden(true);
 }
 let pbKette = Promise.resolve();
 async function pbSpeichern() {
   pb.geaendert = new Date().toISOString();
   const text = JSON.stringify(pb, null, 1);
   try { localStorage.setItem("pdfpruefer.pruefbuch", text); } catch (e) {}
-  if (!pbZugriff.datei || !zustand.ordner) return;
+  // eine Sicherung je Tag bleibt im Browser (falls die Datei einmal kaputtgeht)
+  try { const heute = pb.geaendert.slice(0, 10); if (localStorage.getItem("pdfpruefer.sicherungstag") !== heute) { localStorage.setItem("pdfpruefer.sicherung", text); localStorage.setItem("pdfpruefer.sicherungstag", heute); } } catch (e) {}
+  if (!pbZugriff.ok || !pbZugriff.handle) return;
   pbKette = pbKette.then(async () => {
-    const d = zustand.ordner;
-    try {
-      try {   // einmal am Tag die vorige Fassung als Sicherung behalten
-        const alt = await (await (await d.getFileHandle(PB_DATEI)).getFile()).text(), ao = pbAusText(alt);
-        if (ao && (ao.geaendert || "").slice(0, 10) !== pb.geaendert.slice(0, 10)) {
-          const w = await (await d.getFileHandle(PB_SICHERUNG, { create: true })).createWritable(); await w.write(alt); await w.close();
-        }
-      } catch (e) {}
-      const w = await (await d.getFileHandle(PB_DATEI, { create: true })).createWritable(); await w.write(text); await w.close();
-    } catch (e) { pbZugriff.datei = false; pbAnzeigen(); }
+    try { const w = await pbZugriff.handle.createWritable(); await w.write(text); await w.close(); }
+    catch (e) { pbZugriff.ok = false; pbAnzeigen(); }
   });
   await pbKette;
 }
@@ -1099,11 +1119,11 @@ function anfrageText(erg, a, v, nr) {
 // ---- Liste aller Anfragen
 function pbAnzeigen() {
   if (!$("pbInfo")) return;
-  const o = zustand.ordner;
-  $("pbInfo").innerHTML = pbZugriff.datei
-    ? `Gespeichert als <b>${esc(PB_DATEI)}</b> im Ordner „${esc(o.name)}“ – bleibt erhalten, auch mit einer neuen Fassung dieser Seite.`
-    : o ? `Gerade nur in diesem Browser gespeichert. <button id="pbFreigeben">Im Ordner „${esc(o.name)}“ speichern</button>`
-        : `Gerade nur in diesem Browser gespeichert. Sicherer: oben „Ordner wählen …“ – dann liegt das Prüfbuch als Datei bei den PDFs.`;
+  const h = pbZugriff.handle;
+  $("pbInfo").innerHTML = pbZugriff.ok
+    ? `Gespeichert in <b>${esc(h.name)}</b> (Datei, z. B. auf dem Desktop) – bleibt erhalten, auch mit einer neuen Fassung dieser Seite. <button id="pbAndere">andere Datei …</button>`
+    : h ? `<b class="fehl">Prüfbuch „${esc(h.name)}“ ist noch nicht geöffnet.</b> <button id="pbFreigeben" class="haupt">Prüfbuch öffnen</button> <span class="klein">(Edge fragt einmal nach dem Zugriff – „Bei jedem Besuch zulassen“ wählen)</span>`
+        : `<b class="fehl">Noch kein Prüfbuch auf dem PC.</b> Bis dahin wird nur im Browser gespeichert. <button id="pbNeu" class="haupt">Prüfbuch auf dem Desktop anlegen</button> <button id="pbVorhanden">Vorhandenes Prüfbuch öffnen …</button>`;
   const alle = Object.values(pb.funde), z = { offen: 0, angefragt: 0, antwort: 0, erledigt: 0, kein: 0 };
   for (const f of alle) z[f.status] = (z[f.status] || 0) + 1;
   $("pbZahlen").textContent = `${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.offen} offen · ${z.erledigt + z.kein} erledigt`;
@@ -1133,6 +1153,8 @@ document.addEventListener("click", async ev => {
   const o = ev.target.closest("button[data-oeffnen]");
   if (o) { const p = (zustand.pdfs || []).find(x => x.name === o.dataset.oeffnen); if (p) await pdfOeffnen(p); return; }
   if (ev.target.id === "pbFreigeben") await pbVerbinden(true);
+  if (ev.target.id === "pbNeu") await pbAnlegen();
+  if (ev.target.id === "pbVorhanden" || ev.target.id === "pbAndere") await pbOeffnen();
 });
 
 // ---- Antwort-Mails lesen (.eml und Outlook-.msg) und der Anfrage zuordnen
@@ -1378,7 +1400,9 @@ $("btnStandard").onclick = () => { localStorage.removeItem("pdfpruefer.einstellu
   einstAnzeigen();
   pbLokalLaden(); vtFuellen(); pbAnzeigen();
   zustand.ordner = await hole("ordner");
-  try { await pbVerbinden(false); await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
+  pbZugriff.handle = await hole("pbdatei");
+  await pbVerbinden(false);
+  try { await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
 })();
 window.__pdfpruefer = { get pb() { return pb; }, msgLesen, emlLesen, antwortZuordnen, anfrageText, pruefen, einstellungenLaden, mailText, mailTextZeile, markiertePdf, zahl, seiteRoh, seiteAuswerten };
 </script>

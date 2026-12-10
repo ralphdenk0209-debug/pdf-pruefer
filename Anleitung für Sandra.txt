@@ -19,8 +19,10 @@ Am einfachsten – im Browser (nichts installieren, nichts herunterladen)
 Prüfbuch: Anfragen und Antworten (nur Browser-Version)
 1) Den obersten Ordner wählen, in dem die Abrechnungen liegen – Unterordner werden mit durchsucht.
    Oben erscheint eine Liste aller PDFs mit Suchfeld. Anklicken = prüfen.
-2) Alles Geprüfte steht in der Datei „pruefbuch.json“ in diesem Ordner. Sie bleibt erhalten,
-   auch wenn du eine neue Fassung der Seite herunterlädst. Bitte nicht löschen.
+2) Beim ersten Mal unter „3. Prüfbuch“ auf „Prüfbuch auf dem Desktop anlegen“ klicken und speichern.
+   Dann liegt „PDF-Prüfer Prüfbuch.json“ auf dem Desktop. Darin steht alles Geprüfte und jede Anfrage.
+   Es bleibt erhalten, auch mit einer neuen Fassung der Seite. Bitte nicht löschen oder umbenennen.
+   Fragt Edge nach dem Zugriff: „Bei jedem Besuch zulassen“ wählen.
 3) An jeder Zeile: Verteiler wählen (Labor, Lieferant, Einkauf …) und „✉ Entwurf“ klicken.
    Die geladene Datei anklicken – Outlook öffnet den Entwurf mit Bild der Seite.
    Im Betreff steht eine Nummer wie [PP-0012]. Daran wird die Antwort erkannt.
