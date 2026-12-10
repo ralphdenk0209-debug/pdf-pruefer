@@ -679,7 +679,13 @@ function seiteAuswerten(roh, nr, einst, vorher) {
   const koepfe = baender.filter(b => b.hoch.length >= 3).map(b => {
     const oben = Math.min(...b.hoch.map(z => z.r.y0)), unten = Math.max(...b.hoch.map(z => z.r.y1));
     const ueber = linien.filter(y => y > oben - 90 && y <= oben + 1);
-    return { hoch: b.hoch, oben, unten, kopfOben: ueber.length ? Math.max(...ueber) : oben - 30 };
+    let kopfOben = ueber.length ? Math.max(...ueber) : oben - 30;
+    // Waagrechte Kopf-Texte (z. B. „Rohstoff Preis“) stehen rechts neben den hochkant-Spalten. Steht dagegen
+    // Text ÜBER den hochkant-Spalten (Lieferant, Produkt, Werk), gehört er nicht zum Kopf: Kopf beginnt darunter.
+    const hx0 = Math.min(...b.hoch.map(z => z.r.x0)), hx1 = Math.max(...b.hoch.map(z => z.r.x1));
+    const darueber = zeilen.filter(z => !z.quer && z.r.y1 <= oben + 1 && z.r.y0 >= kopfOben - 1 && z.r.x0 < hx1 && z.r.x1 > hx0);
+    if (darueber.length) kopfOben = Math.max(kopfOben, ...darueber.map(z => z.r.y1));
+    return { hoch: b.hoch, oben, unten, kopfOben };
   });
   if (!koepfe.length && !(vorher && vorher.spalten)) return [];
   const imKopf = (y0, y1) => koepfe.some(k => y1 > k.kopfOben - 1 && y0 < k.unten + 1);
@@ -1014,6 +1020,7 @@ async function datePruefen(bytes, name) {
     const einst = einstellungenLaden();
     const erg = await pruefen(bytes, name, einst, (s, n) => { $("ergebnis").innerHTML = `<p>Prüfe ${esc(name)} … Seite ${s} von ${n}</p>`; });
     Object.assign(zustand, { bytes, erg, einst });
+    await merke("letztePdf", { name, bytes: bytes.slice(0), zeit: Date.now() });   // nach Neuladen der Seite wieder öffnen
     pbPruefungEintragen(erg);
     zeigeErgebnis(erg);
     pbAnzeigen(); pdfListeZeigen();
@@ -1700,8 +1707,11 @@ $("btnStandard").onclick = () => { localStorage.removeItem("pdfpruefer.einstellu
   pbLokalLaden(); vtFuellen(); pbAnzeigen();
   zustand.ordner = await hole("ordner");
   pbZugriff.handle = await hole("pbdatei");
+  const letzte = await hole("letztePdf");
   await pbVerbinden(false);
   try { await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
+  // zuletzt geprüfte PDF wieder öffnen (z. B. nach dem Neuladen der Seite)
+  if (letzte && letzte.bytes && !zustand.erg) await datePruefen(new Uint8Array(letzte.bytes), letzte.name);
 })();
 window.__pdfpruefer = { get pb() { return pb; }, msgLesen, emlLesen, antwortZuordnen, anfrageText, pruefen, einstellungenLaden, mailText, mailTextZeile, markiertePdf, zahl, seiteRoh, seiteAuswerten };
 </script>
