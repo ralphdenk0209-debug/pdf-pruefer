@@ -138,11 +138,13 @@
       <p class="klein">Empfänger und Text für den Knopf „✉ Mail ans Labor“. Ins Bild kommen nur die Zeilen der Tabelle, ohne Preise und ohne Beträge.</p>
       <div class="reihe" style="display:none"><select id="vtWahl"></select><button id="vtNeu">Neuer Verteiler</button><button id="vtLoeschen">Löschen</button></div>
       <input id="vtName" type="text" hidden>
-      <label class="feld">An (mehrere mit ; trennen)</label><input id="vtAn" type="text" placeholder="labor@beispiel.de; zweite@beispiel.de">
-      <label class="feld">Kopie</label><input id="vtKopie" type="text">
+      <label class="feld">Labor-Adresse je Werk (mehrere mit ; trennen). Neue Werke aus geprüften PDFs kommen von selbst dazu.</label>
+      <div id="vtWerke"></div>
+      <label class="feld">Standard-Adresse, wenn beim Werk nichts steht</label><input id="vtAn" type="text" placeholder="labor@beispiel.de">
+      <label class="feld">Kopie (Standard)</label><input id="vtKopie" type="text">
       <label class="feld">Betreff</label><input id="vtBetreff" type="text">
       <label class="feld">Text</label><textarea id="vtText" style="height:220px;font:14px/1.45 'Segoe UI',system-ui,sans-serif"></textarea>
-      <div id="vtPlatzhalter" class="klein">Einsetzen (klicken): <button data-ph="{lieferant}">{lieferant}</button><button data-ph="{fund}">{fund}</button><button data-ph="{seite}">{seite}</button><button data-ph="{datei}">{datei}</button><button data-ph="{nr}">{nr}</button><button data-ph="{datum}">{datum}</button></div>
+      <div id="vtPlatzhalter" class="klein">Einsetzen (klicken): <button data-ph="{lieferant}">{lieferant}</button><button data-ph="{fund}">{fund}</button><button data-ph="{werk}">{werk}</button><button data-ph="{seite}">{seite}</button><button data-ph="{datei}">{datei}</button><button data-ph="{nr}">{nr}</button><button data-ph="{datum}">{datum}</button></div>
       <div id="vtRegeln" hidden></div>
       <div class="reihe" style="margin-top:10px"><button id="vtSpeichern" class="haupt">Speichern</button><button id="vtVorschau">Vorschau</button><button id="vtStandard">Standardtext</button><span id="vtInfo" class="klein"></span></div>
       <pre id="vtVorschauText"></pre>
@@ -658,6 +660,8 @@ function kopfBauen(band, zeilen, gruppen) {
   for (const s of spalten) s.cx = (s.r.x0 + s.r.x1) / 2;
   return spalten;
 }
+const nameSauber = t => t.replace(/\s+Eckwert.*$/i, "").trim();
+const werkNr = w => ((w || "").match(/^\d+/) || [w || ""])[0];
 // Spalten mit Geld (Preise, Zuschläge, Auszahlung): kommen nie ins Mail-Bild
 const GELD = /preis|auszahl|zuschlag|abschlag|wvd|fracht|€/i;
 // Eine Seite kann mehrere Tabellen haben (je Werk ein eigener Kopf) und oben Zeilen, die zur
@@ -720,9 +724,9 @@ function seiteAuswerten(roh, nr, einst, vorher) {
       const vz = namen.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1);
       if (vz.length >= 2) {
         neu = true;
-        ctx = { lieferant: vz[0].text, produkt: vz[1].text, werk: vz[2] ? vz[vz.length - 1].text : "",
+        ctx = { lieferant: nameSauber(vz[0].text), produkt: nameSauber(vz[1].text), werk: vz[2] ? nameSauber(vz[vz.length - 1].text) : "",
                 kopfzeilen: vortext };
-      } else if (vz.length === 1) ctx = { ...ctx, werk: vz[0].text };
+      } else if (vz.length === 1) ctx = { ...ctx, werk: nameSauber(vz[0].text) };
     }
     davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
     if (!a.reihen.length) { if (a.kopf) spaltenVorlage = kopfBauen(a.kopf, zeilen, []); continue; }
@@ -742,7 +746,8 @@ function seiteAuswerten(roh, nr, einst, vorher) {
     });
     const geld = spalten.filter(sp => GELD.test(sp.text)).map(sp => sp.r.x0);
     tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, vortext, gesamt: null, preisX: geld.length ? Math.min(...geld) : null,
-                datenUnten: Math.max(...reihen.flatMap(r => r.w.map(w => w.y1))) });
+                datenUnten: Math.max(...reihen.flatMap(r => r.w.map(w => w.y1))),
+                yo: Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))), yu: Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) });
   }
   // Auszahlung gesamt (unter „Durchschnittswerte“) gehört zur letzten Tabelle der Seite
   if (einst.auszSpalte && tabs.length) {
@@ -799,7 +804,8 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
   const melde = (tab, ort, name, regel, text, stellen, art = "fehler", zeile = null) =>
     abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null, kopftext: tab.kopfzeilen, liefKey: tab.lieferant ? tab.lieferant + "|" + tab.produkt : "Seite " + tab.seite,
-             liefName: gruppe(tab, false).replace(/^Seite \d+ – /, ""), werk: tab.werk || "", preisX: tab.preisX, datenUnten: tab.datenUnten });
+             liefName: gruppe(tab, false).replace(/^Seite \d+ – /, ""), werk: tab.werk || "",
+             mailKey: (tab.lieferant ? tab.lieferant + "|" + tab.produkt : "Seite " + tab.seite) + "|" + werkNr(tab.werk), preisX: tab.preisX, datenUnten: tab.datenUnten });
   const benutzt = Object.fromEntries(einst.regeln.map(r => [r.name, 0]));
   for (const tab of tabellen) {
     for (const regel of einst.regeln) {
@@ -871,7 +877,8 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
     regelSpalten: new Set(einst.regeln.flatMap(r => r.spalten.map(n => spalteFinden(tabellen[0].kopf, n))).filter(i => i !== null)) } : null;
   return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, kontrolle, seiten: doc.numPages,
            ausgelassen: [...ausgelassen].map(([n, ss]) => [n, ss.size]).map(([n, k]) => `${n.replace(/\s+/g, " ")} (${k} ${k === 1 ? "Seite" : "Seiten"})`),
-           lieferanten: new Set(tabellen.map(t => t.lieferant + "|" + t.produkt)).size, zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
+           zonen: tabellen.map(t => ({ seite: t.seite, key: (t.lieferant ? t.lieferant + "|" + t.produkt : "Seite " + t.seite) + "|" + werkNr(t.werk), y0: t.yo, y1: t.yu })),
+           lieferanten: new Set(tabellen.map(t => t.lieferant + "|" + t.produkt)).size, werke: [...new Set(tabellen.map(t => t.werk).filter(Boolean))], zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
 }
 
 // ------------------------------------------------------------------ Texte
@@ -943,9 +950,10 @@ function zeigeErgebnis(erg) {
   const block = (liste, klasse) => {
     let s = "", akt = null, lk = null;
     for (const a of liste) {
-      if (klasse === "" && a.liefKey !== lk) {
-        lk = a.liefKey; const n = erg.abweichungen.filter(x => x.liefKey === lk && mailbar(x)).length;
-        if (n) s += `<div class="liefkopf"><span>${esc(a.liefName)}</span><button class="sammel" data-lk="${esc(lk)}" title="Eine Mail ans Labor mit allen ${n} Funden dieses Lieferanten (auch von Folgeseiten), Bild ohne Preise">✉ Mail ans Labor (${n} ${n === 1 ? "Fund" : "Funde"})</button></div>`;
+      if (klasse === "" && a.mailKey !== lk) {
+        lk = a.mailKey; const n = erg.abweichungen.filter(x => x.mailKey === lk && mailbar(x)).length;
+        const wn = a.werk ? a.werk.replace(/^\d+\s*/, "") : "", adr = laborFuer(a.werk).an;
+        if (n) s += `<div class="liefkopf"><span>${esc(a.liefName)}${a.werk ? ` – Werk ${esc(a.werk)}` : ""}</span><button class="sammel" data-lk="${esc(lk)}" title="Eine Mail an ${esc(adr || "(noch keine Adresse)")} mit allen ${n} Funden dieses Werks (auch von Folgeseiten), Bild ohne Preise">✉ Mail ans Labor${wn ? " " + esc(wn) : ""} (${n} ${n === 1 ? "Fund" : "Funde"})</button></div>`;
       }
       if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
       const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a);
@@ -1121,6 +1129,10 @@ function vtFuellen() {
   $("vtName").value = v.name; $("vtAn").value = v.an || ""; $("vtKopie").value = v.kopie || ""; $("vtBetreff").value = v.betreff || ""; $("vtText").value = v.text || "";
   const regeln = [...einstellungenLaden().regeln.map(r => r.name), AUSZ_REGEL];
   $("vtRegeln").innerHTML = regeln.map(r => `<label><input type="checkbox" value="${esc(r)}"${(v.regeln || []).includes(r) ? " checked" : ""}> ${esc(r)}</label>`).join("");
+  const lab = Object.entries(pb.labore || {}).sort((x, y) => x[0].localeCompare(y[0]));
+  $("vtWerke").innerHTML = !lab.length ? `<p class="klein">Noch keine Werke – erscheinen nach der ersten Prüfung einer PDF.</p>` :
+    `<table class="pb"><tr><th>Werk</th><th>An</th><th>Kopie</th></tr>` + lab.map(([nr, l]) =>
+      `<tr data-w="${esc(nr)}"><td style="white-space:nowrap">${esc(l.name || nr)}</td><td><input type="text" class="wan" value="${esc(l.an || "")}" placeholder="labor@…"></td><td><input type="text" class="wkopie" value="${esc(l.kopie || "")}"></td></tr>`).join("") + "</table>";
   $("vtInfo").textContent = ""; $("vtVorschauText").textContent = "";
 }
 $("vtWahl").onchange = () => { vtAktiv = +$("vtWahl").value; vtFuellen(); };
@@ -1131,6 +1143,11 @@ $("vtPlatzhalter").onclick = ev => {
   f.value = f.value.slice(0, p) + b.dataset.ph + f.value.slice(q); f.focus(); f.selectionStart = f.selectionEnd = p + b.dataset.ph.length;
 };
 $("vtSpeichern").onclick = async () => {
+  pb.labore = pb.labore || {};
+  for (const tr of document.querySelectorAll("#vtWerke tr[data-w]")) {
+    const l = pb.labore[tr.dataset.w]; if (!l) continue;
+    l.an = tr.querySelector(".wan").value.trim(); l.kopie = tr.querySelector(".wkopie").value.trim();
+  }
   const v = pb.verteiler[vtAktiv], name = $("vtName").value.trim() || "Verteiler";
   if (pb.verteiler.some((x, i) => i !== vtAktiv && x.name === name)) { $("vtInfo").textContent = "Diesen Namen gibt es schon."; return; }
   const regeln = [...$("vtRegeln").querySelectorAll("input:checked")].map(x => x.value);
@@ -1158,7 +1175,7 @@ $("vtVorschau").onclick = () => {
   const erste = zustand.erg && zustand.erg.abweichungen.find(mailbar);
   const erg = erste ? zustand.erg : { datei: "Rohstoffabrechnung Dezember.pdf" };
   const bsp = { liefName: "330311 Beispiel-Molkerei (Süssmolke h+k)", regel: "Qualitätsstufe 2 oder 3" };
-  const liste = erste ? zustand.erg.abweichungen.filter(x => x.liefKey === erste.liefKey && mailbar(x))
+  const liste = erste ? zustand.erg.abweichungen.filter(x => x.mailKey === erste.mailKey && mailbar(x))
     : [{ ...bsp, seite: 6, werk: "100045 Werk Süd", name: "1337668, Tag 01", text: "QU-St. = 2" }, { ...bsp, seite: 7, werk: "100045 Werk Süd", name: "1338027, Tag 06", text: "QU-St. = 2" }];
   const [bt, t] = anfrageText(erg, liste, v, "PP-0001");
   $("vtVorschauText").textContent = `An: ${$("vtAn").value || "(leer)"}${$("vtKopie").value ? "\nKopie: " + $("vtKopie").value : ""}\nBetreff: ${bt}\n\n${t}`;
@@ -1196,7 +1213,7 @@ function standardVerteiler() {
       text: "Hallo,\n\nin der Abrechnung {datei} ist mir bei {lieferant} aufgefallen:\n\n{fund}\n\nKannst du dir das bitte anschauen und mir kurz Bescheid geben?\n\nDanke dir!\nSandra" },
   ];
 }
-const pbLeer = () => ({ version: 1, naechsteNr: 1, geaendert: "", dateien: {}, funde: {}, verteiler: standardVerteiler() });
+const pbLeer = () => ({ version: 1, naechsteNr: 1, geaendert: "", dateien: {}, funde: {}, labore: {}, verteiler: standardVerteiler() });
 let pb = pbLeer();
 const pbZugriff = { handle: null, ok: false };   // Prüfbuch-Datei (z. B. auf dem Desktop)
 function pbAusText(t) {
@@ -1272,6 +1289,9 @@ function statusVon(erg, a) { const f = fundVon(erg, a); return f && f.status !==
 function pbPruefungEintragen(erg) {
   const jetzt = new Date().toISOString();
   pb.dateien[erg.datei] = { geprueft: jetzt, seiten: erg.seiten, funde: erg.abweichungen.length };
+  pb.labore = pb.labore || {};
+  for (const w of erg.werke || []) if (!pb.labore[werkNr(w)]) pb.labore[werkNr(w)] = { name: w, an: "", kopie: "" };
+  vtFuellen();
   for (const a of erg.abweichungen) {
     const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
     if (pb.funde[id]) Object.assign(pb.funde[id], daten);
@@ -1311,6 +1331,11 @@ function erledigtZaehlen() {
   for (const a of erg.abweichungen) z[(fundVon(erg, a) || {}).status || "offen"]++;
   el.textContent = `Stand: ${z.offen} offen · ${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.erledigt + z.kein} erledigt. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
 }
+// Labor je Werk (Ralph, 10.12.2026: jedes Werk hat sein Labor); leer = Standard-Adresse der Labor-Vorlage
+function laborFuer(werk) {
+  const v = laborVerteiler(), l = (pb.labore || {})[werkNr(werk)] || {};
+  return { an: (l.an || v.an || "").trim(), kopie: (l.kopie || v.kopie || "").trim() };
+}
 // Mails gehen nur ans Labor (Ralph, 10.12.2026)
 function laborVerteiler() {
   let v = pb.verteiler.find(x => x.name === "Labor");
@@ -1322,11 +1347,13 @@ function anfrageText(erg, liste, v, nr) {
   if (!Array.isArray(liste)) liste = [liste];
   const a = liste[0], lieferant = a.liefName || lieferantVon(a);
   const seiten = [...new Set(liste.map(x => x.seite))], werke = new Set(liste.map(x => x.werk || ""));
-  const zeile = x => (liste.length > 1 ? "• " : "") + `Seite ${x.seite}${werke.size > 1 || (x.werk && liste.length > 1) ? ` (Werk ${x.werk})` : ""}: ${x.name === "Gesamt" ? x.text : `${x.name} – ${x.text}`}`;
-  const fund = liste.map(zeile).join("\n") + `\n\n(Bild unten: ${seiten.length > 1 ? "Seiten " + seiten.join(", ") : "Seite " + seiten[0]} der PDF, ohne Preise)`;
-  const ers = t => String(t || "").replace(/\{datei\}/g, erg.datei).replace(/\{lieferant\}/g, lieferant).replace(/\{seite\}/g, seiten.join(", "))
+  const zeile = x => (liste.length > 1 ? "• " : "") + `Seite ${x.seite}${werke.size > 1 ? ` (Werk ${x.werk})` : ""}: ${x.name === "Gesamt" ? x.text : `${x.name} – ${x.text}`}`;
+  const einWerk = werke.size === 1 && a.werk ? a.werk : "";
+  const fund = (einWerk && !String(v.text || "").includes("{werk}") ? `Werk ${einWerk}:\n` : "") + liste.map(zeile).join("\n") + `\n\n(Bild unten: ${seiten.length > 1 ? "Seiten " + seiten.join(", ") : "Seite " + seiten[0]} der PDF, ohne Preise)`;
+  const ers = t => String(t || "").replace(/\{datei\}/g, erg.datei).replace(/\{lieferant\}/g, lieferant).replace(/\{seite\}/g, seiten.join(", ")).replace(/\{werk\}/g, a.werk || "")
     .replace(/\{fund\}/g, fund).replace(/\{nr\}/g, nr).replace(/\{datum\}/g, new Date().toLocaleDateString("de-DE"));
   let betreff = ers(v.betreff).trim(); if (!betreff.includes(nr)) betreff = `[${nr}] ` + betreff;
+  if (a.werk && !String(v.betreff || "").includes("{werk}")) betreff += ` (Werk ${a.werk.replace(/^\d+\s*/, "")})`;
   return [betreff, ers(v.text)];
 }
 
@@ -1536,6 +1563,7 @@ async function ausschnittOhnePreis(erg, a) {
   const breit = a.preisX ? Math.round((a.preisX - 3) * k) : c.width, hoch = a.datenUnten ? Math.min(c.height, Math.round((a.datenUnten + 8) * k)) : c.height;
   const t = document.createElement("canvas"); t.width = breit; t.height = hoch;
   t.getContext("2d").drawImage(c, 0, 0, breit, hoch, 0, 0, breit, hoch);
+  t.skala = k;
   return t;
 }
 async function seitenbild(erg, liste) {
@@ -1543,8 +1571,15 @@ async function seitenbild(erg, liste) {
   const teile = [];
   for (const s of [...new Set(liste.map(x => x.seite))]) {
     const auf = liste.filter(x => x.seite === s), px = auf.map(x => x.preisX).filter(Boolean), du = auf.map(x => x.datenUnten).filter(Boolean);
-    teile.push([s, await ausschnittOhnePreis(erg, { seite: s, art: "fehler", stellen: auf.flatMap(x => x.stellen),
-      preisX: px.length ? Math.min(...px) : null, datenUnten: du.length ? Math.max(...du) : null })]);
+    const c = await ausschnittOhnePreis(erg, { seite: s, art: "fehler", stellen: auf.flatMap(x => x.stellen),
+      preisX: px.length ? Math.min(...px) : null, datenUnten: du.length ? Math.max(...du) : null });
+    // Zeilen anderer Werke/Lieferanten auf derselben Seite ausblenden: jedes Labor sieht nur seine Werte
+    const k = c.skala, cx = c.getContext("2d");
+    for (const z of (erg.zonen || []).filter(z => z.seite === s && z.key !== liste[0].mailKey)) {
+      cx.fillStyle = "#e9e9e9"; cx.fillRect(0, (z.y0 - 2) * k, c.width, (z.y1 - z.y0 + 4) * k);
+      cx.fillStyle = "#777"; cx.font = `${Math.round(9 * k)}px Arial`; cx.fillText("(anderes Werk – ausgeblendet)", 40 * k, ((z.y0 + z.y1) / 2 + 3) * k);
+    }
+    teile.push([s, c]);
   }
   if (teile.length === 1) return await new Promise(r => teile[0][1].toBlob(r, "image/png"));
   const BAND = 34, g = document.createElement("canvas");
@@ -1601,22 +1636,23 @@ $("ergebnis").addEventListener("click", async ev => {
   const zeile = ev.target.closest(".eintrag");
   if (zeile && !ev.target.closest("button, select")) { const nr = +zeile.dataset.nr; await detailZeigen(zustand.erg, zustand.erg.abweichungen[nr], nr); return; }
   const b = ev.target.closest("button.sammel"); if (!b) return;
-  const alle = zustand.erg.abweichungen.filter(x => x.liefKey === b.dataset.lk && mailbar(x)); if (!alle.length) return;
+  const alle = zustand.erg.abweichungen.filter(x => x.mailKey === b.dataset.lk && mailbar(x)); if (!alle.length) return;
   // erledigte Funde nicht noch einmal anfragen (außer es ist nichts anderes übrig)
   const offen = alle.filter(x => !["erledigt", "kein"].includes(statusVon(zustand.erg, x))), liste = offen.length ? offen : alle;
   const a = liste[0], wer = a.liefName.replace(/\s*\(.*$/, "");
   const v = laborVerteiler();
   const nrs = [...new Set(liste.map(x => (fundVon(zustand.erg, x) || {}).nr || ""))];
   const nr = nrs.length === 1 && nrs[0] ? nrs[0] : "PP-" + String(pb.naechsteNr++).padStart(4, "0");
-  const e = { ...zustand.einst, empfaenger: v.an || "", kopie: v.kopie || "" };
+  const lab = laborFuer(a.werk), e = { ...zustand.einst, empfaenger: lab.an, kopie: lab.kopie };
   const [betreff, text] = anfrageText(zustand.erg, liste, v, nr);
   for (const x of liste) await fundSetzen(fundVon(zustand.erg, x), "angefragt", `Mail an ${v.name} (${nr}, ${liste.length} ${liste.length === 1 ? "Fund" : "Funde"})`, { nr, verteiler: v.name });
   const bild = seitenbild(zustand.erg, liste);
   if (e.browserMail === "outlook" || e.browserMail === "eml") {
     const png = new Uint8Array(await (await bild).arrayBuffer());
     const sauber = s => s.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
-    herunterladen(emlBauen(e, betreff, text, png, `Seiten ${[...new Set(liste.map(x => x.seite))].join("-")}.png`), sauber(`Anfrage ${nr} – ${wer}`) + ".eml", "message/rfc822");
-    $("aktionInfo").textContent = `Entwurf zu „${wer}“ ist geladen: unten bzw. oben rechts im Browser die Datei anklicken, Outlook öffnet den Entwurf mit Bild der Seite.`;
+    herunterladen(emlBauen(e, betreff, text, png, `Seiten ${[...new Set(liste.map(x => x.seite))].join("-")}.png`), sauber(`Anfrage ${nr} – ${wer}${a.werk ? " – " + a.werk.replace(/^\d+\s*/, "") : ""}`) + ".eml", "message/rfc822");
+    $("aktionInfo").textContent = `Entwurf zu „${wer}“${a.werk ? ` (Werk ${a.werk})` : ""} ist geladen: unten bzw. oben rechts im Browser die Datei anklicken, Outlook öffnet den Entwurf mit Bild der Seite.` +
+      (lab.an ? "" : " Achtung: Für dieses Werk ist noch keine Labor-Adresse eingetragen (unten „E-Mail-Vorlage fürs Labor“).");
   } else {
     let bildKopiert = false;
     try { await navigator.clipboard.write([new ClipboardItem({ "image/png": bild })]); bildKopiert = true; } catch (ex) { await kopieren(text); }
