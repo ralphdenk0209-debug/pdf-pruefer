@@ -133,16 +133,16 @@
 
   <section class="karte">
     <details id="vorlagenBox">
-      <summary>E-Mail-Vorlagen und Verteiler</summary>
-      <p class="klein">Für jeden Verteiler (z. B. Labor, Lieferant, Einkauf) eigene Empfänger und einen eigenen Text. Die Vorlage wird beim Knopf „✉ Entwurf“ benutzt.</p>
-      <div class="reihe"><select id="vtWahl"></select><button id="vtNeu">Neuer Verteiler</button><button id="vtLoeschen">Löschen</button></div>
-      <label class="feld">Name</label><input id="vtName" type="text">
+      <summary>E-Mail-Vorlage fürs Labor</summary>
+      <p class="klein">Empfänger und Text für den Knopf „✉ Mail ans Labor“. Ins Bild kommen nur die Zeilen der Tabelle, ohne Preise und ohne Beträge.</p>
+      <div class="reihe" style="display:none"><select id="vtWahl"></select><button id="vtNeu">Neuer Verteiler</button><button id="vtLoeschen">Löschen</button></div>
+      <input id="vtName" type="text" hidden>
       <label class="feld">An (mehrere mit ; trennen)</label><input id="vtAn" type="text" placeholder="labor@beispiel.de; zweite@beispiel.de">
       <label class="feld">Kopie</label><input id="vtKopie" type="text">
       <label class="feld">Betreff</label><input id="vtBetreff" type="text">
       <label class="feld">Text</label><textarea id="vtText" style="height:220px;font:14px/1.45 'Segoe UI',system-ui,sans-serif"></textarea>
       <div id="vtPlatzhalter" class="klein">Einsetzen (klicken): <button data-ph="{lieferant}">{lieferant}</button><button data-ph="{fund}">{fund}</button><button data-ph="{seite}">{seite}</button><button data-ph="{datei}">{datei}</button><button data-ph="{nr}">{nr}</button><button data-ph="{datum}">{datum}</button></div>
-      <label class="feld">Wird vorgeschlagen bei</label><div id="vtRegeln"></div>
+      <div id="vtRegeln" hidden></div>
       <div class="reihe" style="margin-top:10px"><button id="vtSpeichern" class="haupt">Speichern</button><button id="vtVorschau">Vorschau</button><button id="vtStandard">Standardtext</button><span id="vtInfo" class="klein"></span></div>
       <pre id="vtVorschauText"></pre>
     </details>
@@ -514,6 +514,8 @@ function kopfBauen(band, zeilen, gruppen) {
   for (const s of spalten) s.cx = (s.r.x0 + s.r.x1) / 2;
   return spalten;
 }
+// Spalten mit Geld (Preise, Zuschläge, Auszahlung): kommen nie ins Mail-Bild
+const GELD = /preis|auszahl|zuschlag|abschlag|wvd|fracht|€/i;
 // Eine Seite kann mehrere Tabellen haben (je Werk ein eigener Kopf) und oben Zeilen, die zur
 // Tabelle der Vorseite gehören. „vorher“ = letzte Tabelle davor (Lieferant, Werk, Spalten).
 function seiteAuswerten(roh, nr, einst, vorher) {
@@ -585,7 +587,9 @@ function seiteAuswerten(roh, nr, einst, vorher) {
       }
       return { nr: ++zaehler, zellen, boxen };
     });
-    tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, gesamt: null });
+    const geld = spalten.filter(sp => GELD.test(sp.text)).map(sp => sp.r.x0);
+    tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, gesamt: null, preisX: geld.length ? Math.min(...geld) : null,
+                datenUnten: Math.max(...reihen.flatMap(r => r.w.map(w => w.y1))) });
   }
   // Auszahlung gesamt (unter „Durchschnittswerte“) gehört zur letzten Tabelle der Seite
   if (einst.auszSpalte && tabs.length) {
@@ -640,7 +644,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   const abw = [], hinweise = [...einst.regelFehler];
   if (!tabellen.length) hinweise.push("In der PDF wurde keine passende Tabelle erkannt (Spaltenköpfe hochkant). Ist es ein Scan?");
   const melde = (tab, ort, name, regel, text, stellen, art = "fehler", zeile = null) =>
-    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null });
+    abw.push({ seite: tab.seite, ort, name, regel, text, stellen, gruppe: gruppe(tab), art, kopf: tab.kopf, zellen: zeile ? zeile.zellen : null, preisX: tab.preisX, datenUnten: tab.datenUnten });
   const benutzt = Object.fromEntries(einst.regeln.map(r => [r.name, 0]));
   for (const tab of tabellen) {
     for (const regel of einst.regeln) {
@@ -785,11 +789,10 @@ function zeigeErgebnis(erg) {
     let s = "", akt = null;
     for (const a of liste) {
       if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
-      const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a), vt = verteilerFuer(a).name;
+      const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a);
       s += `<div class="eintrag ${klasse} ${st ? "st-" + st : ""}" data-nr="${nr}" title="Klicken: Ausschnitt, gelesene Werte und „erledigt“"><span>${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</span>` +
            `<span class="stand">${esc(standText(fundVon(erg, a)))}</span>` +
-           `<select class="vt" title="An welchen Verteiler">${pb.verteiler.map(v => `<option${v.name === vt ? " selected" : ""}>${esc(v.name)}</option>`).join("")}</select>` +
-           `<button class="entwurf" data-nr="${nr}" title="Outlook-Entwurf nur zu diesem Fund, mit Bild der Seite">✉ Entwurf</button></div>` +
+           (mailbar(a) ? `<button class="entwurf" data-nr="${nr}" title="Outlook-Entwurf ans Labor, mit Bild der Zeile (ohne Preise)">✉ Mail ans Labor</button>` : "") + `</div>` +
            `<div class="detail" id="detail${nr}" hidden></div>`;
     }
     return s;
@@ -953,7 +956,7 @@ $("pbInput").onchange = async e => {
 // Vorlagen-Editor je Verteiler
 let vtAktiv = 0, vtFeld = null;
 function vtFuellen() {
-  if (vtAktiv >= pb.verteiler.length) vtAktiv = 0;
+  vtAktiv = pb.verteiler.indexOf(laborVerteiler());
   $("vtWahl").innerHTML = pb.verteiler.map((v, i) => `<option value="${i}">${esc(v.name)}</option>`).join(""); $("vtWahl").value = vtAktiv;
   const v = pb.verteiler[vtAktiv];
   $("vtName").value = v.name; $("vtAn").value = v.an || ""; $("vtKopie").value = v.kopie || ""; $("vtBetreff").value = v.betreff || ""; $("vtText").value = v.text || "";
@@ -1147,9 +1150,11 @@ function erledigtZaehlen() {
   for (const a of erg.abweichungen) z[(fundVon(erg, a) || {}).status || "offen"]++;
   el.textContent = `Stand: ${z.offen} offen · ${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.erledigt + z.kein} erledigt. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
 }
-function verteilerFuer(a) {
-  const r = a.name === "Gesamt" ? AUSZ_REGEL : a.regel;
-  return pb.verteiler.find(v => (v.regeln || []).includes(r)) || pb.verteiler[0];
+// Mails gehen nur ans Labor (Ralph, 10.12.2026)
+function laborVerteiler() {
+  let v = pb.verteiler.find(x => x.name === "Labor");
+  if (!v) { v = standardVerteiler()[0]; pb.verteiler.unshift(v); }
+  return v;
 }
 function anfrageText(erg, a, v, nr) {
   const lieferant = lieferantVon(a);
@@ -1358,9 +1363,14 @@ function zustandSpalte(a, j) {
 
 // Bild der PDF-Seite, nur dieser Fund markiert (für den Entwurf)
 async function seitenbild(erg, a) {
-  const c = await seitenCanvas(erg, a);
-  return await new Promise(r => c.toBlob(r, "image/png"));
+  const c = await seitenCanvas(erg, a), k = c.skala;
+  const breit = a.preisX ? Math.round((a.preisX - 3) * k) : c.width, hoch = a.datenUnten ? Math.min(c.height, Math.round((a.datenUnten + 8) * k)) : c.height;
+  const t = document.createElement("canvas"); t.width = breit; t.height = hoch;
+  t.getContext("2d").drawImage(c, 0, 0, breit, hoch, 0, 0, breit, hoch);
+  return await new Promise(r => t.toBlob(r, "image/png"));
 }
+// Mail ans Labor nur für Funde ohne Geld (z. B. Qualitätsstufe), nicht für Preis oder Auszahlung
+const mailbar = a => a.name !== "Gesamt" && !GELD.test(a.regel + " " + a.text);
 async function seitenCanvas(erg, a) {
   const page = await erg.doc.getPage(a.seite), skala = 1.6, vp = page.getViewport({ scale: skala });
   const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
@@ -1389,7 +1399,7 @@ const zeilen76 = s => s.replace(/.{1,76}/g, "$&\r\n");
 function emlBauen(e, betreff, text, png, bildName) {
   const grenze = "----=_PDFPruefer_" + Date.now();
   const html = `<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt">` +
-    esc(text).replace(/\n/g, "<br>\n") + `<br><br><img src="cid:seitenbild" alt="${esc(bildName)}" width="1000"></body></html>`;
+    esc(text).replace(/\n/g, "<br>\n") + `<br><br><img src="cid:seitenbild" alt="${esc(bildName)}" style="max-width:1000px"></body></html>`;
   const kopf = ["X-Unsent: 1"];
   if (e.empfaenger) kopf.push("To: " + e.empfaenger.replace(/;/g, ","));
   if (e.kopie) kopf.push("Cc: " + e.kopie.replace(/;/g, ","));
@@ -1405,7 +1415,7 @@ $("ergebnis").addEventListener("click", async ev => {
   const b = ev.target.closest("button.entwurf"); if (!b) return;
   const a = zustand.erg.abweichungen[+b.dataset.nr]; if (!a) return;
   const wer = a.name === "Gesamt" ? "Auszahlung gesamt" : a.name;
-  const vName = b.parentElement.querySelector("select.vt").value, v = pb.verteiler.find(x => x.name === vName) || verteilerFuer(a);
+  const v = laborVerteiler();
   const f = fundVon(zustand.erg, a), nr = (f && f.nr) || "PP-" + String(pb.naechsteNr++).padStart(4, "0");
   const e = { ...zustand.einst, empfaenger: v.an || "", kopie: v.kopie || "" };
   const [betreff, text] = anfrageText(zustand.erg, a, v, nr);
