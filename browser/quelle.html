@@ -558,13 +558,15 @@ function seiteAuswerten(roh, nr, einst, vorher) {
   const tabs = []; let zaehler = 0, davorBis = -Infinity;
   for (const a of abschnitte) {
     let neu = false;
-    if (a.kopf) {
-      // Zeilen zwischen der vorigen Tabelle und diesem Kopf: 2+ Namenszeilen = neuer Lieferant, 1 = neues Werk
-      const vz = namen.filter(z => z.r.y1 <= a.kopf.kopfOben + 1 && z.r.y0 >= davorBis - 1);
+    // Zeilen zwischen der vorigen Tabelle und diesem Kopf (ohne Kopf: bis zur ersten Datenzeile):
+    // 2+ Namenszeilen = neuer Lieferant, 1 = neues Werk
+    const grenze = a.kopf ? a.kopf.kopfOben : a.reihen.length ? Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))) : null;
+    if (grenze !== null) {
+      const vz = namen.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1);
       if (vz.length >= 2) {
         neu = true;
         ctx = { lieferant: vz[0].text, produkt: vz[1].text, werk: vz[2] ? vz[vz.length - 1].text : "",
-                kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 <= a.kopf.kopfOben + 1 && z.r.y0 >= davorBis - 1).map(z => z.text) };
+                kopfzeilen: zeilen.filter(z => !z.quer && z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1).map(z => z.text) };
       } else if (vz.length === 1) ctx = { ...ctx, werk: vz[0].text };
     }
     davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
@@ -629,7 +631,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
   }
   // Ausgeschlossene Lieferanten herausnehmen (Folgeseiten ohne Kopf gehören zum Lieferanten davor)
   const ausgelassen = new Map();
-  const passt = text => einst.ausschliessen.some(a => /^\d+$/.test(a) ? new RegExp("^" + a + "(\\s|$)").test(text.trim()) : schluessel(text).includes(schluessel(a)));
+  const passt = text => einst.ausschliessen.some(a => /^\d+$/.test(a) ? new RegExp("(^|\\D)" + a + "(\\D|$)").test(text.replace(/\s+/g, " ")) : schluessel(text).includes(schluessel(a)));
   let raus = false;
   for (const t of [...tabellen]) {
     if (t.neu) raus = t.kopfzeilen.some(passt);
