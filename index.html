@@ -728,18 +728,20 @@ function seiteAuswerten(roh, nr, einst, vorher) {
     // 2+ Namenszeilen = neuer Lieferant, 1 = neues Werk
     const grenze = a.kopf ? a.kopf.kopfOben : a.reihen.length ? Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))) : null;
     const vortext = grenze === null ? [] : voll.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1).map(z => z.text);
+    let bildOben = grenze;   // oberer Rand dieses Blocks fürs Mail-Bild (Werkszeile bzw. Lieferant)
     if (grenze !== null) {
       const vz = namen.filter(z => z.r.y1 <= grenze + 1 && z.r.y0 >= davorBis - 1);
+      if (vz.length) bildOben = Math.min(grenze, ...vz.map(z => z.r.y0));
       if (vz.length >= 2) {
         neu = true;
         ctx = { lieferant: nameSauber(vz[0].text), produkt: nameSauber(vz[1].text), werk: vz[2] ? nameSauber(vz[vz.length - 1].text) : "",
-                kopfzeilen: vortext, liefX: vz[0].r.x0, werkX: vz[2] ? vz[vz.length - 1].r.x0 : ctx.werkX };
+                kopfzeilen: vortext, liefX: vz[0].r.x0, werkX: vz[2] ? vz[vz.length - 1].r.x0 : ctx.werkX, liefBox: { seite: nr, y0: vz[0].r.y0, y1: vz[1].r.y1 } };
       } else if (vz.length === 1) {
         // Eine Zeile: nur ein Werk, wenn sie wie ein Werk eingerückt ist; ganz links = neuer Lieferant
         const x = vz[0].r.x0, liefX = ctx.liefX ?? 40;
         const istWerk = ctx.werkX != null ? Math.abs(x - ctx.werkX) < 25 : x > liefX + 60;
         if (istWerk) ctx = { ...ctx, werk: nameSauber(vz[0].text), werkX: x };
-        else if (Math.abs(x - liefX) < 25) { neu = true; ctx = { lieferant: nameSauber(vz[0].text), produkt: "", werk: "", kopfzeilen: vortext, liefX: x, werkX: ctx.werkX }; }
+        else if (Math.abs(x - liefX) < 25) { neu = true; ctx = { lieferant: nameSauber(vz[0].text), produkt: "", werk: "", kopfzeilen: vortext, liefX: x, werkX: ctx.werkX, liefBox: { seite: nr, y0: vz[0].r.y0, y1: vz[0].r.y1 } }; }
       }
     }
     davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
@@ -761,7 +763,7 @@ function seiteAuswerten(roh, nr, einst, vorher) {
     const geld = spalten.filter(sp => GELD.test(sp.text)).map(sp => sp.r.x0);
     tabs.push({ seite: nr, kopf, spalten, zeilen: daten, ...ctx, neu, vortext, gesamt: null, preisX: geld.length ? Math.min(...geld) : null,
                 datenUnten: Math.max(...reihen.flatMap(r => r.w.map(w => w.y1))),
-                yo: Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))), yu: Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) });
+                bildOben, yo: Math.min(...a.reihen.flatMap(r => r.w.map(w => w.y0))), yu: Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) });
   }
   // Auszahlung gesamt (unter „Durchschnittswerte“) gehört zur letzten Tabelle der Seite
   if (einst.auszSpalte && tabs.length) {
@@ -891,7 +893,7 @@ async function pruefen(bytes, dateiname, einst, fortschritt) {
     regelSpalten: new Set(einst.regeln.flatMap(r => r.spalten.map(n => spalteFinden(tabellen[0].kopf, n))).filter(i => i !== null)) } : null;
   return { datei: dateiname, abweichungen: abw, hinweise, spalten: spaltenTexte, kontrolle, seiten: doc.numPages,
            ausgelassen: [...ausgelassen].map(([n, ss]) => [n, ss.size]).map(([n, k]) => `${n.replace(/\s+/g, " ")} (${k} ${k === 1 ? "Seite" : "Seiten"})`),
-           zonen: tabellen.map(t => ({ seite: t.seite, key: (t.lieferant ? t.lieferant + "|" + t.produkt : "Seite " + t.seite) + "|" + werkNr(t.werk), y0: t.yo, y1: t.yu })),
+           zonen: tabellen.map(t => ({ seite: t.seite, key: (t.lieferant ? t.lieferant + "|" + t.produkt : "Seite " + t.seite) + "|" + werkNr(t.werk), y0: t.yo, y1: t.yu, oben: t.bildOben ?? t.yo, lief: t.liefBox })),
            lieferanten: new Set(tabellen.map(t => t.lieferant + "|" + t.produkt)).size, werke: [...new Set(tabellen.map(t => t.werk).filter(Boolean))], zeilen: tabellen.reduce((s, t) => s + t.zeilen.length, 0), doc, ansichten };
 }
 
@@ -1607,18 +1609,33 @@ async function ausschnittOhnePreis(erg, a) {
 }
 async function seitenbild(erg, liste) {
   if (!Array.isArray(liste)) liste = [liste];
-  const teile = [];
+  const key = liste[0].mailKey, teile = [];
   for (const s of [...new Set(liste.map(x => x.seite))]) {
     const auf = liste.filter(x => x.seite === s), px = auf.map(x => x.preisX).filter(Boolean), du = auf.map(x => x.datenUnten).filter(Boolean);
-    const c = await ausschnittOhnePreis(erg, { seite: s, art: "fehler", stellen: auf.flatMap(x => x.stellen),
-      preisX: px.length ? Math.min(...px) : null, datenUnten: du.length ? Math.max(...du) : null });
-    // Zeilen anderer Werke/Lieferanten auf derselben Seite ausblenden: jedes Labor sieht nur seine Werte
-    const k = c.skala, cx = c.getContext("2d");
-    for (const z of (erg.zonen || []).filter(z => z.seite === s && z.key !== liste[0].mailKey)) {
-      cx.fillStyle = "#e9e9e9"; cx.fillRect(0, (z.y0 - 2) * k, c.width, (z.y1 - z.y0 + 4) * k);
-      cx.fillStyle = "#777"; cx.font = `${Math.round(9 * k)}px Arial`; cx.fillText("(anderes Werk – ausgeblendet)", 40 * k, ((z.y0 + z.y1) / 2 + 3) * k);
+    const zon = (erg.zonen || []).filter(z => z.seite === s), eigen = zon.filter(z => z.key === key).sort((x, y) => x.oben - y.oben);
+    if (!eigen.length) {   // Rückfall: wie früher ganze Seite bis zur letzten Datenzeile
+      teile.push([s, await ausschnittOhnePreis(erg, { seite: s, art: "fehler", stellen: auf.flatMap(x => x.stellen),
+        preisX: px.length ? Math.min(...px) : null, datenUnten: du.length ? Math.max(...du) : null })]); continue;
     }
-    teile.push([s, c]);
+    // Nur die Blöcke dieses Werks (Werkszeile, Kopf, Zeilen); fremde Werke kommen gar nicht ins Bild.
+    const stuecke = [];
+    const lb = eigen.map(z => z.lief).find(l => l && l.seite === s) || zon.filter(z => z.lief && z.lief.seite === s && z.y0 < eigen[0].oben && z.key.split("|").slice(0, 2).join("|") === key.split("|").slice(0, 2).join("|")).map(z => z.lief).pop();
+    if (lb && lb.y0 < eigen[0].oben - 1) stuecke.push([lb.y0, lb.y1, true]);   // Lieferant/Produkt darüber, wenn das Werk nicht das erste ist
+    for (const z of eigen) {
+      const l = stuecke[stuecke.length - 1], fremd = l && zon.some(f => f.key !== key && f.y0 > l[1] && f.y0 < z.oben);
+      if (l && !l[2] && !fremd && z.oben - l[1] < 40) l[1] = Math.max(l[1], z.y1); else stuecke.push([z.oben, z.y1]);
+    }
+    const c = await seitenCanvas(erg, { seite: s, art: "fehler", stellen: auf.flatMap(x => x.stellen) }), k = c.skala;
+    const breit = px.length ? Math.round((Math.min(...px) - 3) * k) : c.width, LUECKE = 14;
+    const ber = stuecke.map(([o, u, nurName]) => [Math.max(0, Math.round((o - 4) * k)), Math.min(c.height, Math.round((u + (nurName ? 1 : 6)) * k))]);
+    const t = document.createElement("canvas"); t.width = breit; t.height = ber.reduce((h, [o, u]) => h + (u - o), 0) + LUECKE * (ber.length - 1);
+    const tx = t.getContext("2d"); tx.fillStyle = "#fff"; tx.fillRect(0, 0, t.width, t.height);
+    let y = 0;
+    ber.forEach(([o, u], i) => {
+      if (i) { tx.strokeStyle = "#bbb"; tx.setLineDash([6, 4]); tx.beginPath(); tx.moveTo(0, y + LUECKE / 2); tx.lineTo(breit, y + LUECKE / 2); tx.stroke(); tx.setLineDash([]); y += LUECKE; }
+      tx.drawImage(c, 0, o, breit, u - o, 0, y, breit, u - o); y += u - o;
+    });
+    teile.push([s, t]);
   }
   if (teile.length === 1) return await new Promise(r => teile[0][1].toBlob(r, "image/png"));
   const BAND = 34, g = document.createElement("canvas");
