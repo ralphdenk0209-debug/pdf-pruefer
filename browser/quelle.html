@@ -209,7 +209,8 @@ function einstellungenLaden() {
     auszFaktor: (l.unplausibel_ab_faktor ?? "3") ? zahl(l.unplausibel_ab_faktor ?? "3") : null,
     stoppwort: (l.tabelle_endet_bei ?? "Durchschnittswerte").trim(),
     // fehlt die Zeile in früher gespeicherten Einstellungen, gilt der Standard
-    ausschliessen: (l.ausschliessen ?? abschnitt(iniLesen(standardText()), "Lieferant").ausschliessen ?? "").split(/[;,]/).map(x => x.trim()).filter(Boolean),
+    // eigene Liste + feste Liste aus der Standard-Einstellung (so gilt ein neuer fester Eintrag auch bei gespeicherten Einstellungen)
+    ausschliessen: [...new Set(`${l.ausschliessen ?? ""};${abschnitt(iniLesen(standardText()), "Lieferant").ausschliessen ?? ""}`.split(/[;,]/).map(x => x.trim()).filter(Boolean))],
     regeln: [], regelFehler: [],
   };
   for (const [name, roh] of ini["Regeln"] || []) {
