@@ -16,6 +16,19 @@ Am einfachsten – im Browser (nichts installieren, nichts herunterladen)
 4) „Markierte PDF speichern“ legt die rot markierte Fassung in „Downloads“.
    Ohne Internet: die Datei „PDF-Pruefer.html“ speichern und doppelt anklicken – geht genauso.
 
+Prüfbuch: Anfragen und Antworten (nur Browser-Version)
+1) Den obersten Ordner wählen, in dem die Abrechnungen liegen – Unterordner werden mit durchsucht.
+   Oben erscheint eine Liste aller PDFs mit Suchfeld. Anklicken = prüfen.
+2) Alles Geprüfte steht in der Datei „pruefbuch.json“ in diesem Ordner. Sie bleibt erhalten,
+   auch wenn du eine neue Fassung der Seite herunterlädst. Bitte nicht löschen.
+3) An jeder Zeile: Verteiler wählen (Labor, Lieferant, Einkauf …) und „✉ Entwurf“ klicken.
+   Die geladene Datei anklicken – Outlook öffnet den Entwurf mit Bild der Seite.
+   Im Betreff steht eine Nummer wie [PP-0012]. Daran wird die Antwort erkannt.
+4) Kommt eine Antwort: die Mail aus Outlook auf das Feld „Antwort-Mail hierher ziehen“ ziehen
+   (oder in Outlook „Speichern unter“ und „Mail-Datei wählen …“, oder den Text einfügen).
+   Der Stand wechselt auf „Antwort da“. Passt alles: „✓ erledigt“.
+5) Texte und Empfänger je Verteiler: unten „E-Mail-Vorlagen und Verteiler“.
+
 Einmal einrichten – Weg A (ohne Python, falls .exe erlaubt ist)
 1) Herunterladen: https://github.com/ralphdenk0209-debug/pdf-pruefer/releases/download/aktuell/PDF-Pruefer-Windows.zip
 2) ZIP entpacken (Rechtsklick > „Alle extrahieren“), z. B. nach „Dokumente“.

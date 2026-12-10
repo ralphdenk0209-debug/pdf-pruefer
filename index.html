@@ -34,10 +34,25 @@
   .eintrag { cursor: pointer; }
   .eintrag:hover { filter: brightness(0.97); }
   .eintrag .stand { flex: none; font-size: 12.5px; font-weight: 600; margin-left: auto; }
-  .eintrag.st-selbst { border-color: var(--gruen); background: #e6f4ea; }
-  .eintrag.st-mail { border-color: var(--blau); background: #e3ecf8; }
-  .eintrag.st-kein { border-color: #9aa0a6; background: #f1f3f4; color: var(--grau); }
-  .eintrag.st-kein span b, .eintrag.st-selbst span b, .eintrag.st-mail span b { font-weight: 600; }
+  .st-erledigt { border-color: var(--gruen) !important; background: #e6f4ea !important; }
+  .st-angefragt { border-color: var(--blau) !important; background: #e3ecf8 !important; }
+  .st-antwort { border-color: #7b1fa2 !important; background: #f3e5f5 !important; }
+  .st-kein { border-color: #9aa0a6 !important; background: #f1f3f4 !important; color: var(--grau); }
+  .eintrag select.vt { flex: none; font-size: 12.5px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--linie); }
+  input[type=text], input[type=search] { font: inherit; width: 100%; padding: 6px 9px; border: 1px solid var(--linie); border-radius: 7px; }
+  label.feld { display: block; margin: 8px 0 2px; font-size: 13px; color: var(--grau); }
+  #pdfListe { max-height: 320px; overflow: auto; margin-top: 6px; border: 1px solid var(--linie); border-radius: 8px; }
+  .pdfzeile { display: flex; justify-content: space-between; gap: 10px; padding: 5px 10px; border-bottom: 1px solid #eee; cursor: pointer; }
+  .pdfzeile:hover { background: #eef3fb; }
+  table.pb { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  table.pb td, table.pb th { border-bottom: 1px solid #e5e5e5; padding: 5px 6px; text-align: left; vertical-align: top; }
+  table.pb tr td:first-child { border-left: 4px solid var(--rot); }
+  table.pb button { font-size: 12px; padding: 2px 7px; margin: 0 4px 3px 0; }
+  .antw { margin-top: 3px; color: #4a148c; }
+  #antwortAblage { border: 2px dashed var(--linie); border-radius: 10px; padding: 12px; text-align: center; color: var(--grau); margin: 8px 0; }
+  #antwortAblage.drueber { border-color: #7b1fa2; background: #f8eefa; }
+  #vtPlatzhalter button { font-size: 12px; padding: 2px 7px; margin: 2px 4px 2px 0; font-family: Consolas, Menlo, monospace; }
+  #vtRegeln label { display: inline-block; margin-right: 14px; font-size: 13px; }
   .detail { margin: -2px 0 8px 4px; padding: 10px; border: 1px solid var(--linie); border-top: none; border-radius: 0 0 6px 6px; background: #fff; }
   .detail img { max-width: 100%; border: 1px solid var(--linie); display: block; margin: 8px 0; }
   .detail .knoepfe button { font-size: 12.5px; padding: 3px 9px; margin: 0 6px 4px 0; }
@@ -71,6 +86,10 @@
       <input id="dateiInput" type="file" accept="application/pdf,.pdf" hidden>
     </div>
     <p id="ordnerInfo" class="klein"></p>
+    <div id="pdfSuche" hidden>
+      <input id="sucheFeld" type="search" placeholder="PDF suchen – Name oder Ordner, z. B. „November“ …">
+      <div id="pdfListe"></div>
+    </div>
     <div id="ablage">… oder die PDF hierher ziehen</div>
   </section>
 
@@ -89,6 +108,44 @@
       <div id="kontrolle"></div>
     </details>
     <details><summary>Erkannte Spalten (für Ralph)</summary><pre id="spalten"></pre></details>
+  </section>
+
+  <section class="karte" id="pbKarte">
+    <h2>3. Prüfbuch: Anfragen und Antworten</h2>
+    <p id="pbInfo" class="klein"></p>
+    <div id="antwortAblage">Antwort-Mail aus Outlook hierher ziehen – oder <button id="antwortWahl">Mail-Datei wählen …</button>
+      <input id="antwortInput" type="file" accept=".msg,.eml" multiple hidden>
+      <details style="text-align:left"><summary>… oder den Text der Antwort einfügen</summary>
+        <p class="klein">In Outlook die Antwort öffnen, Strg+A und Strg+C drücken, hier mit Strg+V einfügen. Die Anfrage-Nummer (PP-…) steht im zitierten Betreff.</p>
+        <textarea id="antwortText" style="height:120px"></textarea>
+        <button id="antwortTextOk">Antwort zuordnen</button>
+      </details>
+    </div>
+    <div id="antwortInfo"></div>
+    <div class="reihe"><label><input type="checkbox" id="pbNurOffen" checked> nur laufende Anfragen</label><span id="pbZahlen" class="klein"></span></div>
+    <div id="pbListe"></div>
+    <details><summary>Geprüfte Dateien</summary><div id="pbDateien"></div></details>
+    <details><summary>Prüfbuch sichern oder einspielen</summary>
+      <div class="reihe" style="margin-top:8px"><button id="pbSichern">Sicherung herunterladen</button><button id="pbEinspielen">Sicherung einspielen …</button>
+      <input id="pbInput" type="file" accept=".json" hidden><span id="pbSicherInfo" class="klein"></span></div>
+    </details>
+  </section>
+
+  <section class="karte">
+    <details id="vorlagenBox">
+      <summary>E-Mail-Vorlagen und Verteiler</summary>
+      <p class="klein">Für jeden Verteiler (z. B. Labor, Lieferant, Einkauf) eigene Empfänger und einen eigenen Text. Die Vorlage wird beim Knopf „✉ Entwurf“ benutzt.</p>
+      <div class="reihe"><select id="vtWahl"></select><button id="vtNeu">Neuer Verteiler</button><button id="vtLoeschen">Löschen</button></div>
+      <label class="feld">Name</label><input id="vtName" type="text">
+      <label class="feld">An (mehrere mit ; trennen)</label><input id="vtAn" type="text" placeholder="labor@beispiel.de; zweite@beispiel.de">
+      <label class="feld">Kopie</label><input id="vtKopie" type="text">
+      <label class="feld">Betreff</label><input id="vtBetreff" type="text">
+      <label class="feld">Text</label><textarea id="vtText" style="height:220px;font:14px/1.45 'Segoe UI',system-ui,sans-serif"></textarea>
+      <div id="vtPlatzhalter" class="klein">Einsetzen (klicken): <button data-ph="{lieferant}">{lieferant}</button><button data-ph="{fund}">{fund}</button><button data-ph="{seite}">{seite}</button><button data-ph="{datei}">{datei}</button><button data-ph="{nr}">{nr}</button><button data-ph="{datum}">{datum}</button></div>
+      <label class="feld">Wird vorgeschlagen bei</label><div id="vtRegeln"></div>
+      <div class="reihe" style="margin-top:10px"><button id="vtSpeichern" class="haupt">Speichern</button><button id="vtVorschau">Vorschau</button><button id="vtStandard">Standardtext</button><span id="vtInfo" class="klein"></span></div>
+      <pre id="vtVorschauText"></pre>
+    </details>
   </section>
 
   <section class="karte">
@@ -825,10 +882,11 @@ function zeigeErgebnis(erg) {
     let s = "", akt = null;
     for (const a of liste) {
       if (a.gruppe !== akt) { akt = a.gruppe; s += `<div class="gruppe">${esc(akt)}</div>`; }
-      const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a);
+      const nr = erg.abweichungen.indexOf(a), st = statusVon(erg, a), vt = verteilerFuer(a).name;
       s += `<div class="eintrag ${klasse} ${st ? "st-" + st : ""}" data-nr="${nr}" title="Klicken: Ausschnitt, gelesene Werte und „erledigt“"><span>${a.name === "Gesamt" ? esc(a.text) : `<b>${esc(a.name)}</b>: ${esc(a.regel)} – ${esc(a.text)}`}</span>` +
-           `<span class="stand">${STATUS[st] || ""}</span>` +
-           `<button class="entwurf" data-nr="${nr}" title="E-Mail-Entwurf nur zu diesem Fund">✉ Outlook-Entwurf</button></div>` +
+           `<span class="stand">${esc(standText(fundVon(erg, a)))}</span>` +
+           `<select class="vt" title="An welchen Verteiler">${pb.verteiler.map(v => `<option${v.name === vt ? " selected" : ""}>${esc(v.name)}</option>`).join("")}</select>` +
+           `<button class="entwurf" data-nr="${nr}" title="Outlook-Entwurf nur zu diesem Fund, mit Bild der Seite">✉ Entwurf</button></div>` +
            `<div class="detail" id="detail${nr}" hidden></div>`;
     }
     return s;
@@ -881,7 +939,9 @@ async function datePruefen(bytes, name) {
     const einst = einstellungenLaden();
     const erg = await pruefen(bytes, name, einst, (s, n) => { $("ergebnis").innerHTML = `<p>Prüfe ${esc(name)} … Seite ${s} von ${n}</p>`; });
     Object.assign(zustand, { bytes, erg, einst });
+    pbPruefungEintragen(erg);
     zeigeErgebnis(erg);
+    pbAnzeigen(); pdfListeZeigen();
     document.title = "PDF-Prüfer – fertig";
     await seitenbilder(erg);
   } catch (ex) {
@@ -904,33 +964,136 @@ const idb = () => new Promise((ok, f) => { const r = indexedDB.open("pdfpruefer"
 async function merke(k, v) { try { const d = await idb(); d.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch (e) {} }
 async function hole(k) { try { const d = await idb(); return await new Promise(ok => { const r = d.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); } catch (e) { return null; } }
 
-async function neuestePdf(dir) {
-  let beste = null;
-  for await (const h of dir.values()) {
-    if (h.kind !== "file" || !/\.pdf$/i.test(h.name) || h.name.replace(/\.pdf$/i, "").endsWith(ERGEBNIS_ENDUNG)) continue;
-    const f = await h.getFile();
-    if (!beste || f.lastModified > beste.lastModified) beste = f;
-  }
-  return beste;
+// alle PDFs im Ordner und in den Unterordnern (neueste zuerst)
+async function pdfsSammeln(dir) {
+  const out = [];
+  const gehe = async (d, pfad, tiefe) => {
+    for await (const h of d.values()) {
+      if (out.length >= 5000) return;
+      if (h.kind === "directory") { if (tiefe < 6 && !/^[.$~]/.test(h.name)) { try { await gehe(h, pfad + h.name + "\\", tiefe + 1); } catch (e) {} } continue; }
+      if (!/\.pdf$/i.test(h.name) || h.name.replace(/\.pdf$/i, "").endsWith(ERGEBNIS_ENDUNG)) continue;
+      try { const f = await h.getFile(); out.push({ name: h.name, pfad: pfad + h.name, handle: h, geaendert: f.lastModified }); } catch (e) {}
+    }
+  };
+  await gehe(dir, "", 0);
+  return out.sort((x, y) => y.geaendert - x.geaendert);
+}
+function pdfListeZeigen() {
+  if (!zustand.pdfs) return;
+  const q = ($("sucheFeld").value || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const treffer = zustand.pdfs.filter(p => q.every(w => p.pfad.toLowerCase().includes(w))).slice(0, 60);
+  $("pdfListe").innerHTML = treffer.map(p => {
+    const g = pb.dateien[p.name], ordner = p.pfad.slice(0, -p.name.length);
+    return `<div class="pdfzeile" data-i="${zustand.pdfs.indexOf(p)}" title="Klicken zum Prüfen"><span><b>${esc(p.name)}</b>${ordner ? ` <span class="klein">in ${esc(ordner)}</span>` : ""}</span>` +
+      `<span class="klein">${new Date(p.geaendert).toLocaleDateString("de-DE")}${g ? ` · <span class="ok">✓ geprüft ${tagKurz(g.geprueft)}</span>` : ""}</span></div>`;
+  }).join("") || `<p class="klein" style="padding:6px 10px">Keine PDF passt zur Suche.</p>`;
+}
+async function pdfOeffnen(p) {
+  if ((await p.handle.queryPermission?.({ mode: "read" })) === "prompt") await ordnerRecht("read", true);
+  const f = await p.handle.getFile(); await datePruefen(new Uint8Array(await f.arrayBuffer()), f.name);
 }
 async function ordnerAnzeigen() {
   const d = zustand.ordner;
-  if (!d) { $("ordnerInfo").textContent = window.showDirectoryPicker ? "Noch kein Ordner gewählt." : "Dieser Browser kann keinen Ordner öffnen – bitte „Andere Datei wählen …“ nehmen (oder Edge/Chrome)."; $("btnNeueste").disabled = true; return; }
-  let erlaubt = (await d.queryPermission({ mode: "read" })) === "granted";
-  if (!erlaubt) { $("ordnerInfo").innerHTML = `Ordner „${esc(d.name)}“ – bitte auf „Neueste Datei prüfen“ klicken und den Zugriff erlauben.`; $("btnNeueste").disabled = false; return; }
-  const f = await neuestePdf(d);
-  $("ordnerInfo").innerHTML = f ? `Ordner „${esc(d.name)}“ · neueste Datei: <b>${esc(f.name)}</b> (geändert ${new Date(f.lastModified).toLocaleString("de-DE")})` : `Ordner „${esc(d.name)}“ · keine PDF gefunden.`;
-  $("btnNeueste").disabled = !f;
+  if (!d) { $("ordnerInfo").textContent = window.showDirectoryPicker ? "Noch kein Ordner gewählt." : "Dieser Browser kann keinen Ordner öffnen – bitte „Andere Datei wählen …“ nehmen (oder Edge/Chrome)."; $("btnNeueste").disabled = true; $("pdfSuche").hidden = true; return; }
+  if (!(await ordnerRecht("read", false))) { $("ordnerInfo").innerHTML = `Ordner „${esc(d.name)}“ – bitte auf „Neueste Datei prüfen“ klicken und den Zugriff erlauben.`; $("btnNeueste").disabled = false; $("pdfSuche").hidden = true; return; }
+  $("ordnerInfo").textContent = `Ordner „${d.name}“ wird durchsucht (mit Unterordnern) …`;
+  zustand.pdfs = await pdfsSammeln(d);
+  const f = zustand.pdfs[0];
+  $("ordnerInfo").innerHTML = f ? `Ordner „${esc(d.name)}“ mit Unterordnern: <b>${zustand.pdfs.length} PDF${zustand.pdfs.length === 1 ? "" : "s"}</b> · neueste: <b>${esc(f.pfad)}</b> (geändert ${new Date(f.geaendert).toLocaleString("de-DE")}). Unten suchen und anklicken.`
+                                : `Ordner „${esc(d.name)}“ · keine PDF gefunden, auch nicht in Unterordnern.`;
+  $("btnNeueste").disabled = !f; $("pdfSuche").hidden = !f;
+  pdfListeZeigen(); pbAnzeigen();
 }
+$("sucheFeld").oninput = pdfListeZeigen;
+$("pdfListe").onclick = async ev => { const z = ev.target.closest(".pdfzeile"); if (z) await pdfOeffnen(zustand.pdfs[+z.dataset.i]); };
 $("btnOrdner").onclick = async () => {
   if (!window.showDirectoryPicker) { alert("Dieser Browser kann keinen Ordner öffnen. Bitte Edge oder Chrome nehmen – oder „Andere Datei wählen …“."); return; }
-  try { zustand.ordner = await window.showDirectoryPicker({ id: "pdfpruefer", mode: "read" }); await merke("ordner", zustand.ordner); await ordnerAnzeigen(); } catch (e) { /* abgebrochen */ }
+  try { zustand.ordner = await window.showDirectoryPicker({ id: "pdfpruefer", mode: "readwrite" }); } catch (e) { return; /* abgebrochen */ }
+  await merke("ordner", zustand.ordner);
+  await pbVerbinden(false); await ordnerAnzeigen();
 };
 $("btnNeueste").onclick = async () => {
   const d = zustand.ordner; if (!d) return;
-  if ((await d.queryPermission({ mode: "read" })) !== "granted" && (await d.requestPermission({ mode: "read" })) !== "granted") return;
-  await ordnerAnzeigen();
-  const f = await neuestePdf(d); if (f) await datePruefen(new Uint8Array(await f.arrayBuffer()), f.name);
+  if (!(await ordnerRecht("readwrite", true)) && !(await ordnerRecht("read", true))) return;
+  await pbVerbinden(false); await ordnerAnzeigen();
+  if (zustand.pdfs && zustand.pdfs[0]) await pdfOeffnen(zustand.pdfs[0]);
+};
+
+// Prüfbuch-Karte: Antworten, Sicherung
+const aa = $("antwortAblage");
+aa.ondragover = e => { e.preventDefault(); aa.classList.add("drueber"); };
+aa.ondragleave = () => aa.classList.remove("drueber");
+aa.ondrop = async e => {
+  e.preventDefault(); aa.classList.remove("drueber");
+  const dateien = [...e.dataTransfer.files];
+  if (dateien.length) { await antwortDateien(dateien); return; }
+  const t = e.dataTransfer.getData("text/plain");
+  if (t) await antwortZuordnen({ betreff: "", von: "", text: t }, "gezogener Text");
+  else $("antwortInfo").innerHTML = `<p class="fehl">Outlook hat keine Datei übergeben. Bitte die Mail in Outlook mit „Datei → Speichern unter“ sichern und über „Mail-Datei wählen …“ laden – oder den Text einfügen.</p>`;
+};
+$("antwortWahl").onclick = () => $("antwortInput").click();
+$("antwortInput").onchange = async e => { await antwortDateien([...e.target.files]); e.target.value = ""; };
+$("antwortTextOk").onclick = async () => { const t = $("antwortText").value; if (t.trim() && await antwortZuordnen({ betreff: "", von: "", text: t }, "eingefügter Text")) $("antwortText").value = ""; };
+$("pbNurOffen").onchange = pbAnzeigen;
+$("pbSichern").onclick = () => herunterladen(JSON.stringify(pb, null, 1), `pruefbuch-sicherung ${new Date().toISOString().slice(0, 10)}.json`, "application/json");
+$("pbEinspielen").onclick = () => $("pbInput").click();
+$("pbInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  const o = pbAusText(await f.text());
+  if (!o) { $("pbSicherInfo").textContent = "Das ist keine Prüfbuch-Sicherung."; return; }
+  if (!confirm(`Sicherung „${f.name}“ einspielen? Der jetzige Stand wird dadurch ersetzt.`)) return;
+  pb = o; await pbSpeichern(); pbAnzeigen(); vtFuellen(); if (zustand.erg) zeigeErgebnis(zustand.erg);
+  $("pbSicherInfo").textContent = "Sicherung eingespielt.";
+};
+
+// Vorlagen-Editor je Verteiler
+let vtAktiv = 0, vtFeld = null;
+function vtFuellen() {
+  if (vtAktiv >= pb.verteiler.length) vtAktiv = 0;
+  $("vtWahl").innerHTML = pb.verteiler.map((v, i) => `<option value="${i}">${esc(v.name)}</option>`).join(""); $("vtWahl").value = vtAktiv;
+  const v = pb.verteiler[vtAktiv];
+  $("vtName").value = v.name; $("vtAn").value = v.an || ""; $("vtKopie").value = v.kopie || ""; $("vtBetreff").value = v.betreff || ""; $("vtText").value = v.text || "";
+  const regeln = [...einstellungenLaden().regeln.map(r => r.name), AUSZ_REGEL];
+  $("vtRegeln").innerHTML = regeln.map(r => `<label><input type="checkbox" value="${esc(r)}"${(v.regeln || []).includes(r) ? " checked" : ""}> ${esc(r)}</label>`).join("");
+  $("vtInfo").textContent = ""; $("vtVorschauText").textContent = "";
+}
+$("vtWahl").onchange = () => { vtAktiv = +$("vtWahl").value; vtFuellen(); };
+for (const id of ["vtBetreff", "vtText"]) $(id).addEventListener("focus", () => { vtFeld = $(id); });
+$("vtPlatzhalter").onclick = ev => {
+  const b = ev.target.closest("button[data-ph]"); if (!b) return;
+  const f = vtFeld || $("vtText"), p = f.selectionStart ?? f.value.length, q = f.selectionEnd ?? p;
+  f.value = f.value.slice(0, p) + b.dataset.ph + f.value.slice(q); f.focus(); f.selectionStart = f.selectionEnd = p + b.dataset.ph.length;
+};
+$("vtSpeichern").onclick = async () => {
+  const v = pb.verteiler[vtAktiv], name = $("vtName").value.trim() || "Verteiler";
+  if (pb.verteiler.some((x, i) => i !== vtAktiv && x.name === name)) { $("vtInfo").textContent = "Diesen Namen gibt es schon."; return; }
+  const regeln = [...$("vtRegeln").querySelectorAll("input:checked")].map(x => x.value);
+  for (const x of pb.verteiler) if (x !== v) x.regeln = (x.regeln || []).filter(r => !regeln.includes(r));   // jede Regel gehört zu einem Verteiler
+  Object.assign(v, { name, an: $("vtAn").value.trim(), kopie: $("vtKopie").value.trim(), betreff: $("vtBetreff").value, text: $("vtText").value, regeln });
+  await pbSpeichern(); vtFuellen(); if (zustand.erg) zeigeErgebnis(zustand.erg);
+  $("vtInfo").textContent = "Gespeichert.";
+};
+$("vtNeu").onclick = async () => {
+  pb.verteiler.push({ name: "Neuer Verteiler " + (pb.verteiler.length + 1), an: "", kopie: "", regeln: [], betreff: "[{nr}] Rückfrage {lieferant}", text: "Hallo,\n\n{fund}\n\nViele Grüße\nSandra" });
+  vtAktiv = pb.verteiler.length - 1; await pbSpeichern(); vtFuellen(); $("vtName").focus(); $("vtName").select();
+};
+$("vtLoeschen").onclick = async () => {
+  if (pb.verteiler.length < 2) { $("vtInfo").textContent = "Mindestens ein Verteiler muss bleiben."; return; }
+  if (!confirm(`Verteiler „${pb.verteiler[vtAktiv].name}“ löschen?`)) return;
+  pb.verteiler.splice(vtAktiv, 1); vtAktiv = 0; await pbSpeichern(); vtFuellen(); if (zustand.erg) zeigeErgebnis(zustand.erg);
+};
+$("vtStandard").onclick = () => {
+  const st = standardVerteiler().find(x => x.name === pb.verteiler[vtAktiv].name);
+  if (!st) { $("vtInfo").textContent = "Für diesen Verteiler gibt es keinen Standardtext."; return; }
+  $("vtBetreff").value = st.betreff; $("vtText").value = st.text; $("vtInfo").textContent = "Standardtext eingesetzt – mit „Speichern“ übernehmen.";
+};
+$("vtVorschau").onclick = () => {
+  const v = { ...pb.verteiler[vtAktiv], betreff: $("vtBetreff").value, text: $("vtText").value };
+  const echt = zustand.erg && zustand.erg.abweichungen[0];
+  const erg = echt ? zustand.erg : { datei: "Rohstoffabrechnung November.pdf" };
+  const a = echt || { seite: 12, gruppe: "Seite 12 – 330311 Beispiel-Molkerei (Bio-Süssmolke h+k)", name: "4020003, Tag 16", regel: "Qualitätsstufe 2 oder 3", text: "QU-St. = 3" };
+  const [bt, t] = anfrageText(erg, a, v, "PP-0001");
+  $("vtVorschauText").textContent = `An: ${$("vtAn").value || "(leer)"}${$("vtKopie").value ? "\nKopie: " + $("vtKopie").value : ""}\nBetreff: ${bt}\n\n${t}`;
 };
 
 // Ergebnis-Knöpfe
@@ -952,35 +1115,308 @@ $("btnKopieren").onclick = async () => {
   const [betreff, text] = mailText(zustand.erg, zustand.einst);
   $("aktionInfo").textContent = (await kopieren(`Betreff: ${betreff}\n\n${text}`)) ? "E-Mail-Text ist kopiert – im Mailprogramm mit Strg+V einfügen." : "Kopieren ging nicht.";
 };
-// ------------------------------------------------------------------ Abarbeiten (Status je Fund, bleibt im Browser gespeichert)
-const STATUS = { selbst: "✓ erledigt (Sandra)", mail: "✉ per Mail", kein: "kein Fehler" };
-const fundKey = a => [a.seite, a.name, a.regel, a.text].join("|");
-function statusAlle() { try { return JSON.parse(localStorage.getItem("pdfpruefer.status") || "{}"); } catch (ex) { return {}; } }
-function statusVon(erg, a) { return (statusAlle()[erg.datei] || {})[fundKey(a)] || ""; }
-function statusSetzen(erg, a, st) {
-  const alle = statusAlle(), d = alle[erg.datei] || (alle[erg.datei] = {});
-  if (st) d[fundKey(a)] = st; else delete d[fundKey(a)];
-  localStorage.setItem("pdfpruefer.status", JSON.stringify(alle));
-  const nr = erg.abweichungen.indexOf(a), el = document.querySelector(`.eintrag[data-nr="${nr}"]`);
-  if (el) {
-    el.classList.remove("st-selbst", "st-mail", "st-kein"); if (st) el.classList.add("st-" + st);
-    el.querySelector(".stand").textContent = STATUS[st] || "";
+// ------------------------------------------------------------------ Prüfbuch (bleibt erhalten: Datei im PDF-Ordner + Kopie im Browser)
+const PB_DATEI = "pruefbuch.json", PB_SICHERUNG = "pruefbuch-sicherung.json", AUSZ_REGEL = "Auszahlung je Lieferant";
+const ST_TEXT = { offen: "", angefragt: "✉ angefragt", antwort: "↩ Antwort da", erledigt: "✓ erledigt", kein: "kein Fehler" };
+function standardVerteiler() {
+  return [
+    { name: "Labor", an: "", kopie: "", regeln: ["Qualitätsstufe 2 oder 3"], betreff: "[{nr}] Laborwerte {lieferant} – bitte kurz prüfen",
+      text: "Hallo zusammen,\n\nbei {lieferant} ist mir in der Abrechnung {datei} etwas aufgefallen:\n\n{fund}\n\nKönnt ihr euch die Werte bitte kurz anschauen und mir Bescheid geben, ob das so passt?\n\nDanke euch!\nSandra" },
+    { name: "Lieferant", an: "", kopie: "", regeln: [], betreff: "[{nr}] Kurze Rückfrage zur Abrechnung {datei}",
+      text: "Hallo,\n\nmir ist in der Abrechnung {datei} bei {lieferant} etwas aufgefallen:\n\n{fund}\n\nKönnen Sie das bitte kurz prüfen und mir Bescheid geben?\n\nDanke und viele Grüße\nSandra" },
+    { name: "Einkauf", an: "", kopie: "", regeln: ["Rohstoffpreis ist 0,00", AUSZ_REGEL], betreff: "[{nr}] {lieferant}: bitte kurz prüfen",
+      text: "Hallo,\n\nin der Abrechnung {datei} ist mir bei {lieferant} aufgefallen:\n\n{fund}\n\nKannst du dir das bitte anschauen und mir kurz Bescheid geben?\n\nDanke dir!\nSandra" },
+  ];
+}
+const pbLeer = () => ({ version: 1, naechsteNr: 1, geaendert: "", dateien: {}, funde: {}, verteiler: standardVerteiler() });
+let pb = pbLeer();
+const pbZugriff = { datei: false };
+function pbAusText(t) {
+  try {
+    const o = JSON.parse(t);
+    if (o && o.funde && o.dateien) { if (!Array.isArray(o.verteiler) || !o.verteiler.length) o.verteiler = standardVerteiler(); o.naechsteNr = o.naechsteNr || 1; return o; }
+  } catch (e) {}
+  return null;
+}
+function pbLokalLaden() { pb = pbAusText(localStorage.getItem("pdfpruefer.pruefbuch") || "") || pbLeer(); }
+async function ordnerRecht(modus, fragen) {
+  const d = zustand.ordner; if (!d) return false;
+  try { let r = await d.queryPermission({ mode: modus }); if (r !== "granted" && fragen) r = await d.requestPermission({ mode: modus }); return r === "granted"; }
+  catch (e) { return false; }
+}
+async function pbDateiLesen() {
+  try { return pbAusText(await (await (await zustand.ordner.getFileHandle(PB_DATEI)).getFile()).text()); } catch (e) { return null; }
+}
+// Prüfbuch-Datei im Ordner öffnen; die neuere Fassung (Datei oder Browser) gilt
+async function pbVerbinden(fragen) {
+  pbZugriff.datei = await ordnerRecht("readwrite", fragen);
+  if (pbZugriff.datei) {
+    const f = await pbDateiLesen();
+    if (f && (f.geaendert || "") >= (pb.geaendert || "")) { pb = f; localStorage.setItem("pdfpruefer.pruefbuch", JSON.stringify(pb)); }
+    else await pbSpeichern();
   }
+  pbAnzeigen(); vtFuellen();
+  if (zustand.erg) zeigeErgebnis(zustand.erg);
+}
+let pbKette = Promise.resolve();
+async function pbSpeichern() {
+  pb.geaendert = new Date().toISOString();
+  const text = JSON.stringify(pb, null, 1);
+  try { localStorage.setItem("pdfpruefer.pruefbuch", text); } catch (e) {}
+  if (!pbZugriff.datei || !zustand.ordner) return;
+  pbKette = pbKette.then(async () => {
+    const d = zustand.ordner;
+    try {
+      try {   // einmal am Tag die vorige Fassung als Sicherung behalten
+        const alt = await (await (await d.getFileHandle(PB_DATEI)).getFile()).text(), ao = pbAusText(alt);
+        if (ao && (ao.geaendert || "").slice(0, 10) !== pb.geaendert.slice(0, 10)) {
+          const w = await (await d.getFileHandle(PB_SICHERUNG, { create: true })).createWritable(); await w.write(alt); await w.close();
+        }
+      } catch (e) {}
+      const w = await (await d.getFileHandle(PB_DATEI, { create: true })).createWritable(); await w.write(text); await w.close();
+    } catch (e) { pbZugriff.datei = false; pbAnzeigen(); }
+  });
+  await pbKette;
+}
+const fundKey = a => [a.seite, a.name, a.regel, a.text].join("|");
+const fundId = (datei, a) => datei + "|" + fundKey(a);
+function fundVon(erg, a) { return pb.funde[fundId(erg.datei, a)]; }
+function statusVon(erg, a) { const f = fundVon(erg, a); return f && f.status !== "offen" ? f.status : ""; }
+function pbPruefungEintragen(erg) {
+  const jetzt = new Date().toISOString();
+  pb.dateien[erg.datei] = { geprueft: jetzt, seiten: erg.seiten, funde: erg.abweichungen.length };
+  for (const a of erg.abweichungen) {
+    const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
+    if (pb.funde[id]) Object.assign(pb.funde[id], daten);
+    else pb.funde[id] = { id, ...daten, status: "offen", nr: "", verteiler: "", seit: jetzt, verlauf: [{ datum: jetzt, was: "gefunden" }] };
+  }
+  pbSpeichern();
+}
+const tagKurz = iso => iso ? new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : "";
+function standText(f) {
+  if (!f || f.status === "offen") return "";
+  if (f.status === "angefragt") return `✉ ${f.verteiler || ""} angefragt ${tagKurz(f.seit)}${f.nr ? " · " + f.nr : ""}`.replace(/\s+/g, " ");
+  if (f.status === "antwort") return `↩ Antwort da ${tagKurz(f.seit)}${f.nr ? " · " + f.nr : ""}`;
+  return `${ST_TEXT[f.status]} ${tagKurz(f.seit)}`;
+}
+const lieferantVon = f => (f.gruppe || "").replace(/^Seite \d+ – /, "").replace(/^Seite \d+$/, "") || `Seite ${f.seite}`;
+const fundKurz = f => f.name === "Gesamt" ? f.text : `${f.name}: ${f.regel} – ${f.text}`;
+async function fundSetzen(f, status, was, extra) {
+  if (!f) return;
+  const jetzt = new Date().toISOString();
+  f.status = status || "offen"; f.seit = jetzt; if (extra) Object.assign(f, extra);
+  (f.verlauf = f.verlauf || []).push({ datum: jetzt, was });
+  zeileAuffrischen(f); pbAnzeigen();
+  await pbSpeichern();
+}
+function zeileAuffrischen(f) {
+  const erg = zustand.erg; if (!erg || erg.datei !== f.datei) return;
+  const nr = erg.abweichungen.findIndex(a => fundId(erg.datei, a) === f.id);
+  const el = document.querySelector(`.eintrag[data-nr="${nr}"]`); if (!el) return;
+  el.classList.remove("st-angefragt", "st-antwort", "st-erledigt", "st-kein");
+  if (f.status !== "offen") el.classList.add("st-" + f.status);
+  el.querySelector(".stand").textContent = standText(f);
   erledigtZaehlen();
 }
 function erledigtZaehlen() {
   const el = $("erledigtZahl"), erg = zustand.erg; if (!el || !erg) return;
-  const n = erg.abweichungen.length, k = erg.abweichungen.filter(a => statusVon(erg, a)).length;
-  el.textContent = `Abgearbeitet: ${k} von ${n}. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
+  const z = { offen: 0, angefragt: 0, antwort: 0, erledigt: 0, kein: 0 };
+  for (const a of erg.abweichungen) z[(fundVon(erg, a) || {}).status || "offen"]++;
+  el.textContent = `Stand: ${z.offen} offen · ${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.erledigt + z.kein} erledigt. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
 }
+function verteilerFuer(a) {
+  const r = a.name === "Gesamt" ? AUSZ_REGEL : a.regel;
+  return pb.verteiler.find(v => (v.regeln || []).includes(r)) || pb.verteiler[0];
+}
+function anfrageText(erg, a, v, nr) {
+  const lieferant = lieferantVon(a);
+  const fund = (a.name === "Gesamt" ? a.text : `${a.name}: ${a.regel} – ${a.text}`) + `\n(Seite ${a.seite} der PDF, Bild unten)`;
+  const ers = t => String(t || "").replace(/\{datei\}/g, erg.datei).replace(/\{lieferant\}/g, lieferant).replace(/\{seite\}/g, a.seite)
+    .replace(/\{fund\}/g, fund).replace(/\{nr\}/g, nr).replace(/\{datum\}/g, new Date().toLocaleDateString("de-DE"));
+  let betreff = ers(v.betreff).trim(); if (!betreff.includes(nr)) betreff = `[${nr}] ` + betreff;
+  return [betreff, ers(v.text)];
+}
+
+// ---- Liste aller Anfragen
+function pbAnzeigen() {
+  if (!$("pbInfo")) return;
+  const o = zustand.ordner;
+  $("pbInfo").innerHTML = pbZugriff.datei
+    ? `Gespeichert als <b>${esc(PB_DATEI)}</b> im Ordner „${esc(o.name)}“ – bleibt erhalten, auch mit einer neuen Fassung dieser Seite.`
+    : o ? `Gerade nur in diesem Browser gespeichert. <button id="pbFreigeben">Im Ordner „${esc(o.name)}“ speichern</button>`
+        : `Gerade nur in diesem Browser gespeichert. Sicherer: oben „Ordner wählen …“ – dann liegt das Prüfbuch als Datei bei den PDFs.`;
+  const alle = Object.values(pb.funde), z = { offen: 0, angefragt: 0, antwort: 0, erledigt: 0, kein: 0 };
+  for (const f of alle) z[f.status] = (z[f.status] || 0) + 1;
+  $("pbZahlen").textContent = `${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.offen} offen · ${z.erledigt + z.kein} erledigt`;
+  const nurLaufend = $("pbNurOffen").checked;
+  const liste = alle.filter(f => !nurLaufend || f.status === "angefragt" || f.status === "antwort")
+    .sort((a, b) => (b.seit || "").localeCompare(a.seit || "")).slice(0, 300);
+  $("pbListe").innerHTML = !liste.length ? `<p class="klein">${nurLaufend ? "Keine laufenden Anfragen." : "Noch nichts im Prüfbuch."}</p>` :
+    `<table class="pb"><tr><th>Nr</th><th>Stand</th><th>Lieferant und Fund</th><th>Datei</th><th></th></tr>` + liste.map(f =>
+      `<tr><td class="${f.status !== "offen" ? "st-" + f.status : ""}" style="white-space:nowrap">${esc(f.nr || "–")}</td><td>${esc(standText(f).replace(/ · PP-\d+$/, "") || "offen")}</td>` +
+      `<td><b>${esc(lieferantVon(f))}</b><br>${esc(fundKurz(f))}` +
+      (f.antwort ? `<div class="antw">↩ ${esc(f.antwort.von || "Antwort")}: „${esc(f.antwort.text.slice(0, 200))}${f.antwort.text.length > 200 ? " …" : ""}“${f.antwort.deutung === "passt" ? " <b class=\"ok\">(klingt nach: passt)</b>" : f.antwort.deutung === "korrektur" ? " <b class=\"fehl\">(klingt nach: Korrektur)</b>" : ""}</div>` : "") +
+      `</td><td class="klein">${esc(f.datei)}<br>Seite ${f.seite}</td><td>` +
+      `<button data-pbid="${esc(f.id)}" data-pbst="erledigt">✓ erledigt</button><button data-pbid="${esc(f.id)}" data-pbst="kein">kein Fehler</button>` +
+      (f.status !== "offen" ? `<button data-pbid="${esc(f.id)}" data-pbst="offen">wieder offen</button>` : "") + `</td></tr>`).join("") + "</table>";
+  const dateien = Object.entries(pb.dateien).sort((a, b) => b[1].geprueft.localeCompare(a[1].geprueft));
+  $("pbDateien").innerHTML = !dateien.length ? `<p class="klein">Noch keine.</p>` :
+    `<table class="pb"><tr><th>Datei</th><th>geprüft</th><th>Funde</th><th>noch offen</th><th></th></tr>` + dateien.map(([n, d]) => {
+      const offen = alle.filter(f => f.datei === n && ["offen", "angefragt", "antwort"].includes(f.status)).length;
+      const da = (zustand.pdfs || []).some(p => p.name === n);
+      return `<tr><td>${esc(n)}</td><td>${new Date(d.geprueft).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</td><td>${d.funde}</td><td>${offen}</td>` +
+        `<td>${da ? `<button data-oeffnen="${esc(n)}">öffnen</button>` : ""}</td></tr>`;
+    }).join("") + "</table>";
+}
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button[data-pbid]");
+  if (b) { const f = pb.funde[b.dataset.pbid], st = b.dataset.pbst; await fundSetzen(f, st, { erledigt: "erledigt", kein: "kein Fehler", offen: "wieder offen" }[st] || st); return; }
+  const o = ev.target.closest("button[data-oeffnen]");
+  if (o) { const p = (zustand.pdfs || []).find(x => x.name === o.dataset.oeffnen); if (p) await pdfOeffnen(p); return; }
+  if (ev.target.id === "pbFreigeben") await pbVerbinden(true);
+});
+
+// ---- Antwort-Mails lesen (.eml und Outlook-.msg) und der Anfrage zuordnen
+function qpBytes(t) {
+  t = t.replace(/=\r?\n/g, ""); const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(t.substr(i + 1, 2))) { out.push(parseInt(t.substr(i + 1, 2), 16)); i += 2; }
+    else out.push(t.charCodeAt(i) & 255);
+  }
+  return new Uint8Array(out);
+}
+function dekodiere(bytes, cs) { try { return new TextDecoder(cs || "utf-8").decode(bytes); } catch (e) { return new TextDecoder("utf-8").decode(bytes); } }
+function rfc2047(s) {
+  return String(s || "").replace(/\?=\s+=\?/g, "?==?").replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, cs, art, t) => {
+    try { return dekodiere(art.toUpperCase() === "B" ? Uint8Array.from(atob(t), c => c.charCodeAt(0)) : qpBytes(t.replace(/_/g, " ")), cs); } catch (e) { return t; }
+  });
+}
+function htmlZuText(h) {
+  const t = h.replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d)[^>]*>/gi, "$&\n");
+  return (new DOMParser().parseFromString(t, "text/html").body.textContent || "").replace(/ /g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+}
+function emlLesen(u8) {
+  const roh = new TextDecoder("latin1").decode(u8);
+  const teilen = txt => {
+    const i = txt.search(/\r?\n\r?\n/), kopf = i < 0 ? txt : txt.slice(0, i), rumpf = i < 0 ? "" : txt.slice(i).replace(/^\r?\n\r?\n/, ""), h = {};
+    for (const z of kopf.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) { const k = z.indexOf(":"); if (k > 0) h[z.slice(0, k).trim().toLowerCase()] = z.slice(k + 1).trim(); }
+    return [h, rumpf];
+  };
+  const inhalt = (h, b) => {
+    const ct = h["content-type"] || "text/plain", cs = (ct.match(/charset="?([^";\s]+)/i) || [])[1], te = (h["content-transfer-encoding"] || "").toLowerCase();
+    const bytes = te === "base64" ? Uint8Array.from(atob(b.replace(/[^A-Za-z0-9+/=]/g, "")), c => c.charCodeAt(0)) : te === "quoted-printable" ? qpBytes(b) : Uint8Array.from(b, c => c.charCodeAt(0) & 255);
+    const t = dekodiere(bytes, cs);
+    return /html/i.test(ct) ? htmlZuText(t) : t;
+  };
+  const suche = (h, b) => {
+    const ct = h["content-type"] || "text/plain", m = ct.match(/boundary="?([^";]+)"?/i);
+    if (/multipart/i.test(ct) && m) {
+      const teile = b.split("--" + m[1]).slice(1).filter(x => !x.startsWith("--")).map(x => teilen(x.replace(/^\r?\n/, "")));
+      const plain = teile.find(([h2]) => /text\/plain/i.test(h2["content-type"] || ""));
+      if (plain) return inhalt(...plain);
+      for (const [h2, b2] of teile) { const r = suche(h2, b2); if (r) return r; }
+      return "";
+    }
+    return /^text\//i.test(ct) ? inhalt(h, b) : "";
+  };
+  const [h, rumpf] = teilen(roh);
+  return { betreff: rfc2047(h.subject), von: rfc2047(h.from), text: suche(h, rumpf) };
+}
+// Outlook-.msg ist ein „Compound File“ (wie alte Office-Dateien); gelesen werden Betreff, Absender und Text
+function msgLesen(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), ENDE = 0xFFFFFFFA;
+  if (dv.getUint32(0, true) !== 0xE011CFD0) throw new Error("keine Outlook-Mail-Datei");
+  const sek = 1 << dv.getUint16(30, true), mini = 1 << dv.getUint16(32, true), fatSek = [];
+  for (let i = 0; i < 109; i++) { const v = dv.getUint32(76 + 4 * i, true); if (v < ENDE) fatSek.push(v); }
+  let d = dv.getUint32(68, true);
+  for (let k = 0, n = dv.getUint32(72, true); k < n && d < ENDE; k++) {
+    const off = (d + 1) * sek;
+    for (let i = 0; i < sek / 4 - 1; i++) { const v = dv.getUint32(off + 4 * i, true); if (v < ENDE) fatSek.push(v); }
+    d = dv.getUint32(off + sek - 4, true);
+  }
+  const fat = []; for (const s of fatSek) for (let i = 0; i < sek / 4; i++) fat.push(dv.getUint32((s + 1) * sek + 4 * i, true));
+  const kette = (s, t) => { const r = []; while (s < ENDE && r.length < 200000) { r.push(s); s = t[s]; } return r; };
+  const lese = (start, groesse) => {
+    const k = kette(start, fat), out = new Uint8Array(k.length * sek);
+    k.forEach((s, i) => out.set(u8.subarray((s + 1) * sek, (s + 2) * sek), i * sek));
+    return groesse === undefined ? out : out.subarray(0, groesse);
+  };
+  const dir = lese(dv.getUint32(48, true)), ddv = new DataView(dir.buffer, dir.byteOffset, dir.byteLength), ein = [];
+  for (let o = 0; o + 128 <= dir.length; o += 128) {
+    const nl = ddv.getUint16(o + 64, true);
+    ein.push({ name: new TextDecoder("utf-16le").decode(dir.subarray(o, o + Math.max(0, nl - 2))), links: ddv.getUint32(o + 68, true),
+      rechts: ddv.getUint32(o + 72, true), kind: ddv.getUint32(o + 76, true), start: ddv.getUint32(o + 116, true), groesse: ddv.getUint32(o + 120, true) });
+  }
+  const wurzel = ein[0], miniStrom = lese(wurzel.start, wurzel.groesse), miniFat = [];
+  if (dv.getUint32(64, true)) { const mf = lese(dv.getUint32(60, true)), mdv = new DataView(mf.buffer, mf.byteOffset, mf.byteLength); for (let i = 0; i + 4 <= mf.length; i += 4) miniFat.push(mdv.getUint32(i, true)); }
+  const grenze = dv.getUint32(56, true);
+  const strom = e => {
+    if (e.groesse >= grenze) return lese(e.start, e.groesse);
+    const k = kette(e.start, miniFat), out = new Uint8Array(k.length * mini);
+    k.forEach((s, i) => out.set(miniStrom.subarray(s * mini, (s + 1) * mini), i * mini));
+    return out.subarray(0, e.groesse);
+  };
+  const oben = {}, besucht = new Set();   // nur Einträge direkt unter der Wurzel (nicht aus Anhängen)
+  const gehe = i => { if (i >= ENDE || i >= ein.length || besucht.has(i)) return; besucht.add(i); oben[ein[i].name] = ein[i]; gehe(ein[i].links); gehe(ein[i].rechts); };
+  gehe(wurzel.kind);
+  const txt = id => {
+    const u = oben[`__substg1.0_${id}001F`]; if (u) return new TextDecoder("utf-16le").decode(strom(u)).replace(/\0+$/, "");
+    const a = oben[`__substg1.0_${id}001E`]; if (a) return dekodiere(strom(a), "windows-1252").replace(/\0+$/, "");
+    return "";
+  };
+  let text = txt("1000");
+  if (!text) { const h = oben["__substg1.0_10130102"]; if (h) text = htmlZuText(dekodiere(strom(h), "utf-8")); }
+  const name = txt("0042"), adr = txt("5D01") || txt("0C1F") || txt("0065");
+  return { betreff: txt("0037"), von: name && adr && name !== adr ? `${name} <${adr}>` : name || adr, text };
+}
+const POSITIV = /(passt|passen|in ordnung|korrekt|richtig|stimm(t|en)|bestätig|alles gut|\bok\b|okay)/i;
+const NEGATIV = /(falsch|fehlerhaft|korrigier|nicht korrekt|nicht richtig|stimmt nicht|stimmen nicht|passt nicht|passen nicht|neu berechnet|abweich)/i;
+function antwortKurz(text) {   // nur die neue Antwort, ohne die zitierte Anfrage darunter
+  const out = [];
+  for (const l of String(text || "").replace(/\r/g, "").split("\n")) {
+    if (/^\s*(von|from|gesendet|sent)\s*:/i.test(l) || /^\s*-{2,}\s*(original|ursprüngliche)/i.test(l) || /^\s*am .+schrieb/i.test(l) || /^\s*>/.test(l)) break;
+    out.push(l);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+async function antwortZuordnen(m, quelle) {
+  const nrs = [...new Set((`${m.betreff}\n${m.text}`.match(/PP-\d{4,}/g) || []))];
+  const f = nrs.map(n => Object.values(pb.funde).find(x => x.nr === n)).find(Boolean);
+  if (!f) {
+    $("antwortInfo").innerHTML = `<p class="fehl">${esc(quelle)}: keine bekannte Anfrage-Nummer (PP-…) gefunden${nrs.length ? ` (gelesen: ${esc(nrs.join(", "))})` : ""}.</p>` +
+      `<p class="klein">Die Nummer steht im Betreff jeder Anfrage. Ohne Nummer den Stand bitte unten in der Liste von Hand setzen.</p>`;
+    return null;
+  }
+  const kurz = antwortKurz(m.text).slice(0, 800), neg = NEGATIV.test(kurz), pos = !neg && POSITIV.test(kurz);
+  await fundSetzen(f, "antwort", `Antwort${m.von ? " von " + m.von : ""}`, { antwort: { datum: new Date().toISOString(), von: m.von || "", betreff: m.betreff || "", text: kurz, deutung: pos ? "passt" : neg ? "korrektur" : "" } });
+  $("antwortInfo").innerHTML = `<p><b>Antwort zu ${esc(f.nr)} erfasst</b> – ${esc(lieferantVon(f))}: ${esc(fundKurz(f))}<br>` +
+    `<span class="klein">${esc(m.von || "Antwort")}: „${esc(kurz.slice(0, 240))}${kurz.length > 240 ? " …" : ""}“</span><br>` +
+    (pos ? `Klingt nach: <b class="ok">Werte passen</b>. ` : neg ? `Klingt nach: <b class="fehl">Korrektur nötig</b>. ` : "") +
+    `<button data-pbid="${esc(f.id)}" data-pbst="erledigt">✓ Als erledigt abhaken</button></p>`;
+  return f;
+}
+async function antwortDateien(dateien) {
+  for (const d of dateien) {
+    try {
+      const u8 = new Uint8Array(await d.arrayBuffer());
+      const m = /\.msg$/i.test(d.name) || (u8[0] === 0xD0 && u8[1] === 0xCF) ? msgLesen(u8) : emlLesen(u8);
+      await antwortZuordnen(m, d.name);
+    } catch (ex) { $("antwortInfo").innerHTML = `<p class="fehl">${esc(d.name)} konnte nicht gelesen werden: ${esc(ex.message || ex)}</p>`; }
+  }
+}
+
+// ---- Detail einer Zeile (Ausschnitt, gelesene Werte, Stand setzen)
 async function detailZeigen(erg, a, nr) {
   const d = $("detail" + nr); if (!d) return;
   if (!d.hidden) { d.hidden = true; return; }
   d.hidden = false;
+  const f = fundVon(erg, a), id = f ? esc(f.id) : "";
+  const verlauf = f && f.verlauf ? `<div class="klein">Verlauf: ${f.verlauf.map(v => `${tagKurz(v.datum)} ${esc(v.was)}`).join(" · ")}</div>` : "";
+  const antw = f && f.antwort ? `<div class="antw">↩ ${esc(f.antwort.von || "Antwort")}: „${esc(f.antwort.text)}“</div>` : "";
   const werte = a.zellen ? `<div class="klein">So hat das Programm diese Zeile gelesen (gelb = geprüfte Spalte). Steht ein Wert unter dem falschen Kopf, ist es ein Lesefehler – bitte Foto an Ralph.</div><div class="werte">` +
     a.kopf.map((k, j) => `<span class="${zustandSpalte(a, j) ? "regel" : ""}">${esc(k.replace(/€.*$/, "").trim())}: <b>${esc(a.zellen[j] || "–")}</b></span>`).join("") + "</div>" : "";
-  d.innerHTML = `<div class="knoepfe"><button data-st="selbst">✓ Selbst erledigt</button><button data-st="mail">✉ Per Mail erledigt</button>` +
-    `<button data-st="kein">Kein Fehler (Lesefehler)</button><button data-st="">Wieder offen</button></div>${werte}<div class="klein">Ausschnitt Seite ${a.seite} (lädt …)</div>`;
+  d.innerHTML = `<div class="knoepfe"><button data-pbid="${id}" data-pbst="erledigt">✓ Erledigt</button><button data-pbid="${id}" data-pbst="kein">Kein Fehler (Lesefehler)</button>` +
+    `<button data-pbid="${id}" data-pbst="offen">Wieder offen</button></div>${antw}${verlauf}${werte}<div class="klein">Ausschnitt Seite ${a.seite} (lädt …)</div>`;
   const c = await seitenCanvas(erg, a), skala = c.skala, ys = a.stellen.filter(Boolean);
   const y0 = ys.length ? Math.max(0, (Math.min(...ys.map(b => b.y0)) - 60) * skala) : 0;
   const y1 = ys.length ? Math.min(c.height, (Math.max(...ys.map(b => b.y1)) + 45) * skala) : c.height;
@@ -1039,15 +1475,16 @@ function emlBauen(e, betreff, text, png, bildName) {
 }
 $("ergebnis").addEventListener("click", async ev => {
   if (!zustand.erg) return;
-  const sb = ev.target.closest(".detail button[data-st]");
-  if (sb) { const nr = +sb.closest(".detail").id.slice(6); statusSetzen(zustand.erg, zustand.erg.abweichungen[nr], sb.dataset.st); return; }
   const zeile = ev.target.closest(".eintrag");
-  if (zeile && !ev.target.closest("button")) { const nr = +zeile.dataset.nr; await detailZeigen(zustand.erg, zustand.erg.abweichungen[nr], nr); return; }
+  if (zeile && !ev.target.closest("button, select")) { const nr = +zeile.dataset.nr; await detailZeigen(zustand.erg, zustand.erg.abweichungen[nr], nr); return; }
   const b = ev.target.closest("button.entwurf"); if (!b) return;
   const a = zustand.erg.abweichungen[+b.dataset.nr]; if (!a) return;
-  const e = zustand.einst, wer = a.name === "Gesamt" ? "Auszahlung gesamt" : a.name;
-  statusSetzen(zustand.erg, a, "mail");
-  const [betreff, text] = mailTextZeile(zustand.erg, e, a);
+  const wer = a.name === "Gesamt" ? "Auszahlung gesamt" : a.name;
+  const vName = b.parentElement.querySelector("select.vt").value, v = pb.verteiler.find(x => x.name === vName) || verteilerFuer(a);
+  const f = fundVon(zustand.erg, a), nr = (f && f.nr) || "PP-" + String(pb.naechsteNr++).padStart(4, "0");
+  const e = { ...zustand.einst, empfaenger: v.an || "", kopie: v.kopie || "" };
+  const [betreff, text] = anfrageText(zustand.erg, a, v, nr);
+  await fundSetzen(f, "angefragt", `Mail an ${v.name} (${nr})`, { nr, verteiler: v.name });
   const bild = seitenbild(zustand.erg, a);
   if (e.browserMail === "outlook" || e.browserMail === "eml") {
     const png = new Uint8Array(await (await bild).arrayBuffer());
@@ -1080,10 +1517,11 @@ $("btnStandard").onclick = () => { localStorage.removeItem("pdfpruefer.einstellu
 
 (async () => {
   einstAnzeigen();
+  pbLokalLaden(); vtFuellen(); pbAnzeigen();
   zustand.ordner = await hole("ordner");
-  try { await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
+  try { await pbVerbinden(false); await ordnerAnzeigen(); } catch (e) { zustand.ordner = null; await ordnerAnzeigen(); }
 })();
-window.__pdfpruefer = { pruefen, einstellungenLaden, mailText, mailTextZeile, markiertePdf, zahl, seiteRoh, seiteAuswerten };
+window.__pdfpruefer = { get pb() { return pb; }, msgLesen, emlLesen, antwortZuordnen, anfrageText, pruefen, einstellungenLaden, mailText, mailTextZeile, markiertePdf, zahl, seiteRoh, seiteAuswerten };
 </script>
 </body>
 </html>
