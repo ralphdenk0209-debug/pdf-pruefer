@@ -103,8 +103,8 @@
       <button id="btnMail" disabled>E-Mail-Entwurf öffnen</button>
     </div>
     <p id="aktionInfo" class="klein"></p>
-    <div id="seitenbilder"></div>
-    <details id="kontrolleBox"><summary>Spaltenkontrolle: steht jeder Wert unter dem richtigen Kopf?</summary>
+    <details id="bilderBox"><summary>Seiten der PDF mit Markierungen anzeigen</summary><div id="seitenbilder"></div></details>
+    <details id="kontrolleBox" style="display:none"><summary>Spaltenkontrolle: steht jeder Wert unter dem richtigen Kopf?</summary>
       <p class="klein">Links der Spaltenkopf aus der PDF, rechts die ersten Werte, die das Programm darunter gelesen hat. Passt etwas nicht, bitte ein Foto davon an Ralph schicken.</p>
       <div id="kontrolle"></div>
     </details>
@@ -138,9 +138,9 @@
       <p class="klein">Empfänger und Text für den Knopf „✉ Mail ans Labor“. Ins Bild kommen nur die Zeilen der Tabelle, ohne Preise und ohne Beträge.</p>
       <div class="reihe" style="display:none"><select id="vtWahl"></select><button id="vtNeu">Neuer Verteiler</button><button id="vtLoeschen">Löschen</button></div>
       <input id="vtName" type="text" hidden>
-      <label class="feld">Labor-Adresse je Werk (mehrere mit ; trennen). Neue Werke aus geprüften PDFs kommen von selbst dazu.</label>
+      <label class="feld">Labore je Werk (mehrere Adressen mit ; trennen)</label>
       <div id="vtWerke"></div>
-      <div class="reihe" style="margin-top:6px"><input id="werkNrNeu" type="text" placeholder="Werk-Nr. (z. B. 100036)" style="width:170px">
+      <div class="reihe" style="margin-top:6px"><input id="werkNrNeu" type="text" list="werkeListe" placeholder="Werk-Nr. oder aus der PDF wählen" style="width:260px"><datalist id="werkeListe"></datalist>
         <input id="werkNameNeu" type="text" placeholder="Name des Werks" style="width:220px"><button id="werkNeu">Werk hinzufügen</button></div>
       <label class="feld">Standard-Adresse, wenn beim Werk nichts steht</label><input id="vtAn" type="text" placeholder="labor@beispiel.de">
       <label class="feld">Kopie (Standard)</label><input id="vtKopie" type="text">
@@ -576,7 +576,7 @@ function seiteAuswerten(roh, nr, einst, vorher) {
   voll.sort((a, b) => a.r.y0 - b.r.y0);
   // Namenszeilen (Lieferant, Produkt, Werk): Nummer + Name
   const namen = voll.filter(z => /^\d{5,}\s+\S*[A-Za-zÄÖÜäöüß]/.test(z.text));
-  let ctx = vorher ? { lieferant: vorher.lieferant, produkt: vorher.produkt, werk: vorher.werk, kopfzeilen: vorher.kopfzeilen } : { lieferant: "", produkt: "", werk: "", kopfzeilen: [] };
+  let ctx = vorher ? { lieferant: vorher.lieferant, produkt: vorher.produkt, werk: vorher.werk, kopfzeilen: vorher.kopfzeilen, liefX: vorher.liefX, werkX: vorher.werkX } : { lieferant: "", produkt: "", werk: "", kopfzeilen: [] };
   let spaltenVorlage = vorher ? vorher.spalten : null;
   const tabs = []; let zaehler = 0, davorBis = -Infinity;
   for (const a of abschnitte) {
@@ -590,8 +590,14 @@ function seiteAuswerten(roh, nr, einst, vorher) {
       if (vz.length >= 2) {
         neu = true;
         ctx = { lieferant: nameSauber(vz[0].text), produkt: nameSauber(vz[1].text), werk: vz[2] ? nameSauber(vz[vz.length - 1].text) : "",
-                kopfzeilen: vortext };
-      } else if (vz.length === 1) ctx = { ...ctx, werk: nameSauber(vz[0].text) };
+                kopfzeilen: vortext, liefX: vz[0].r.x0, werkX: vz[2] ? vz[vz.length - 1].r.x0 : ctx.werkX };
+      } else if (vz.length === 1) {
+        // Eine Zeile: nur ein Werk, wenn sie wie ein Werk eingerückt ist; ganz links = neuer Lieferant
+        const x = vz[0].r.x0, liefX = ctx.liefX ?? 40;
+        const istWerk = ctx.werkX != null ? Math.abs(x - ctx.werkX) < 25 : x > liefX + 60;
+        if (istWerk) ctx = { ...ctx, werk: nameSauber(vz[0].text), werkX: x };
+        else if (Math.abs(x - liefX) < 25) { neu = true; ctx = { lieferant: nameSauber(vz[0].text), produkt: "", werk: "", kopfzeilen: vortext, liefX: x, werkX: ctx.werkX }; }
+      }
     }
     davorBis = a.reihen.length ? Math.max(...a.reihen.flatMap(r => r.w.map(w => w.y1))) : a.kopf ? a.kopf.unten : davorBis;
     if (!a.reihen.length) { if (a.kopf) spaltenVorlage = kopfBauen(a.kopf, zeilen, []); continue; }
@@ -810,7 +816,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 
 function zeigeErgebnis(erg) {
   const f = erg.abweichungen.filter(a => a.art !== "ansehen"), an = erg.abweichungen.filter(a => a.art === "ansehen");
-  let h = `<p><b>${esc(erg.datei)}</b><br><span class="klein">Geprüft: ${erg.seiten} Seiten, ${erg.lieferanten} Abrechnungen, ${erg.zeilen} Tabellenzeilen</span>${erg.ausgelassen.length ? `<br><span class="klein">Ausgelassen (Einstellung „ausschliessen“): ${esc(erg.ausgelassen.join(", "))}</span>` : ""}</p>`;
+  let h = `<p><b>${esc(erg.datei)}</b></p>`;
   h += f.length ? `<p class="status fehl">${f.length} Auffälligkeit${f.length === 1 ? "" : "en"}</p>` : `<p class="status ok">Keine Fehler gefunden.</p>`;
   const block = (liste, klasse) => {
     let s = "", akt = null, lk = null;
@@ -832,7 +838,6 @@ function zeigeErgebnis(erg) {
   if (erg.abweichungen.length) h += `<p class="klein" id="erledigtZahl"></p>`;
   if (f.length) h += `<div class="abschnitt">Auffällig</div>` + block(f, "");
   if (an.length) h += `<div class="abschnitt">Zum Ansehen (kein Fehler)</div>` + block(an, "ansehen");
-  if (erg.hinweise.length) h += `<details open><summary>Technische Hinweise</summary><ul>${erg.hinweise.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>`;
   $("ergebnis").innerHTML = h;
   erledigtZaehlen();
   $("spalten").textContent = erg.spalten.join("\n") || "(keine)";
@@ -1006,10 +1011,14 @@ function werkAdressenMerken() {   // Eingaben in der Werke-Liste ins Prüfbuch �
   }
 }
 function vtWerkeZeigen() {
-  const lab = Object.entries(pb.labore || {}).sort((x, y) => x[0].localeCompare(y[0]));
-  $("vtWerke").innerHTML = !lab.length ? `<p class="klein">Noch keine Werke – erscheinen nach der ersten Prüfung einer PDF.</p>` :
-    `<table class="pb"><tr><th>Werk</th><th>An</th><th>Kopie</th></tr>` + lab.map(([nr, l]) =>
-      `<tr data-w="${esc(nr)}"><td style="white-space:nowrap">${esc(l.name || nr)}</td><td><input type="text" class="wan" value="${esc(l.an || "")}" placeholder="labor@…"></td><td><input type="text" class="wkopie" value="${esc(l.kopie || "")}"></td></tr>`).join("") + "</table>";
+  // nur Labore, die Sandra selbst angelegt oder mit Adresse versehen hat (früher automatisch eingetragene leere fliegen raus)
+  pb.labore = pb.labore || {};
+  for (const [k, l] of Object.entries(pb.labore)) if (!l.manuell && !l.an && !l.kopie) delete pb.labore[k];
+  $("werkeListe").innerHTML = (zustand.werkeDerPdf || []).filter(w => !pb.labore[werkNr(w)]).map(w => `<option value="${esc(w)}">`).join("");
+  const lab = Object.entries(pb.labore).sort((x, y) => x[0].localeCompare(y[0]));
+  $("vtWerke").innerHTML = !lab.length ? `<p class="klein">Noch keine Labore angelegt.</p>` :
+    `<table class="pb"><tr><th>Werk</th><th>An</th><th>Kopie</th><th></th></tr>` + lab.map(([nr, l]) =>
+      `<tr data-w="${esc(nr)}"><td style="white-space:nowrap">${esc(l.name || nr)}</td><td><input type="text" class="wan" value="${esc(l.an || "")}" placeholder="labor@…"></td><td><input type="text" class="wkopie" value="${esc(l.kopie || "")}"></td><td><button class="werkWeg" data-w="${esc(nr)}" title="Labor aus der Liste nehmen">✕</button></td></tr>`).join("") + "</table>";
 }
 $("vtWahl").onchange = () => { vtAktiv = +$("vtWahl").value; vtFuellen(); };
 for (const id of ["vtBetreff", "vtText"]) $(id).addEventListener("focus", () => { vtFeld = $(id); });
@@ -1019,14 +1028,19 @@ $("vtPlatzhalter").onclick = ev => {
   f.value = f.value.slice(0, p) + b.dataset.ph + f.value.slice(q); f.focus(); f.selectionStart = f.selectionEnd = p + b.dataset.ph.length;
 };
 $("werkNeu").onclick = async () => {
-  const nr = $("werkNrNeu").value.trim(), name = $("werkNameNeu").value.trim();
+  const ein = $("werkNrNeu").value.trim(), m = ein.match(/^(\d{3,})\s*(.*)$/);
+  const nr = m ? m[1] : ein, name = $("werkNameNeu").value.trim() || (m ? m[2].trim() : "");
   if (!/^\d{3,}$/.test(nr)) { $("vtInfo").textContent = "Bitte die Werk-Nummer eintragen (steht in der PDF vor dem Werksnamen, z. B. 100036)."; return; }
   werkAdressenMerken();
-  if (!pb.labore[nr]) pb.labore[nr] = { name: name ? `${nr} ${name}` : nr, an: "", kopie: "" };
-  else if (name) pb.labore[nr].name = `${nr} ${name}`;
+  if (!pb.labore[nr]) pb.labore[nr] = { name: name ? `${nr} ${name}` : nr, an: "", kopie: "", manuell: true };
+  else { pb.labore[nr].manuell = true; if (name) pb.labore[nr].name = `${nr} ${name}`; }
   await pbSpeichern(); vtWerkeZeigen(); $("werkNrNeu").value = $("werkNameNeu").value = "";
   $("vtInfo").textContent = "Werk angelegt – jetzt die Adresse eintragen und „Speichern“.";
 };
+$("vtWerke").addEventListener("click", async ev => {
+  const b = ev.target.closest("button.werkWeg"); if (!b) return;
+  werkAdressenMerken(); delete pb.labore[b.dataset.w]; await pbSpeichern(); vtWerkeZeigen();
+});
 $("vtSpeichern").onclick = async () => {
   werkAdressenMerken();
   const v = pb.verteiler[vtAktiv], name = $("vtName").value.trim() || "Verteiler";
@@ -1172,7 +1186,7 @@ function pbPruefungEintragen(erg) {
   pb.dateien[erg.datei] = { geprueft: jetzt, seiten: erg.seiten, funde: erg.abweichungen.length };
   pb.labore = pb.labore || {};
   werkAdressenMerken();
-  for (const w of erg.werke || []) { const n = werkNr(w); if (!pb.labore[n]) pb.labore[n] = { name: w, an: "", kopie: "" }; else if (/^\d+$/.test(pb.labore[n].name || "")) pb.labore[n].name = w; }
+  zustand.werkeDerPdf = erg.werke || [];
   vtWerkeZeigen();
   for (const a of erg.abweichungen) {
     const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
