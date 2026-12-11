@@ -960,14 +960,17 @@ const zustand = { ordner: null, bytes: null, erg: null, einst: null };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function zeigeErgebnis(erg) {
-  const f = erg.abweichungen.filter(a => a.art !== "ansehen"), an = erg.abweichungen.filter(a => a.art === "ansehen");
+  // Oben nur der Aufgabenvorrat: im Prüfbuch erledigte Funde werden ausgeblendet (Ralph, 11.12.2026)
+  const fertig = a => ["erledigt", "kein"].includes(statusVon(erg, a)), rest = erg.abweichungen.filter(a => !fertig(a));
+  const f = rest.filter(a => a.art !== "ansehen"), an = rest.filter(a => a.art === "ansehen"), alleF = erg.abweichungen.filter(a => a.art !== "ansehen").length;
   let h = `<p><b>${esc(erg.datei)}</b></p>`;
-  h += f.length ? `<p class="status fehl">${f.length} Auffälligkeit${f.length === 1 ? "" : "en"}</p>` : `<p class="status ok">Keine Fehler gefunden.</p>`;
+  h += f.length ? `<p class="status fehl">${f.length} Auffälligkeit${f.length === 1 ? "" : "en"} offen</p>`
+       : alleF ? `<p class="status ok">Alles erledigt.</p>` : `<p class="status ok">Keine Fehler gefunden.</p>`;
   const block = (liste, klasse) => {
     let s = "", akt = null, lk = null;
     for (const a of liste) {
       if (klasse === "" && a.mailKey !== lk) {
-        lk = a.mailKey; const n = erg.abweichungen.filter(x => x.mailKey === lk && mailbar(x)).length;
+        lk = a.mailKey; const n = rest.filter(x => x.mailKey === lk && mailbar(x)).length;
         const wn = a.werk ? a.werk.replace(/^\d+\s*/, "") : "", adr = laborFuer(a.werk).an;
         if (n) s += `<div class="liefkopf"><span>${esc(a.liefName)}${a.werk ? ` – Werk ${esc(a.werk)}` : ""}</span><button class="sammel" data-lk="${esc(lk)}" title="Eine Mail an ${esc(adr || "(noch keine Adresse)")} mit allen ${n} Funden dieses Werks (auch von Folgeseiten), Bild ohne Preise">✉ Mail ans Labor${wn ? " " + esc(wn) : ""} (${n} ${n === 1 ? "Fund" : "Funde"})</button></div>`;
       }
@@ -1384,6 +1387,8 @@ async function fundSetzen(f, status, was, extra) {
 }
 function zeileAuffrischen(f) {
   const erg = zustand.erg; if (!erg || erg.datei !== f.datei) return;
+  if (["erledigt", "kein"].includes(f.status) || document.querySelector(".eintrag") === null) { zeigeErgebnis(erg); return; }   // erledigt: oben ausblenden
+  if (!document.querySelector(`.eintrag[data-nr="${erg.abweichungen.findIndex(a => fundId(erg.datei, a) === f.id)}"]`)) { zeigeErgebnis(erg); return; }   // wieder offen: oben einblenden
   const nr = erg.abweichungen.findIndex(a => fundId(erg.datei, a) === f.id);
   const el = document.querySelector(`.eintrag[data-nr="${nr}"]`); if (!el) return;
   el.classList.remove("st-angefragt", "st-antwort", "st-erledigt", "st-kein");
@@ -1395,7 +1400,7 @@ function erledigtZaehlen() {
   const el = $("erledigtZahl"), erg = zustand.erg; if (!el || !erg) return;
   const z = { offen: 0, angefragt: 0, antwort: 0, erledigt: 0, kein: 0 };
   for (const a of erg.abweichungen) z[(fundVon(erg, a) || {}).status || "offen"]++;
-  el.textContent = `Stand: ${z.offen} offen · ${z.angefragt} angefragt · ${z.antwort} Antwort da · ${z.erledigt + z.kein} erledigt. Zeile anklicken für Ausschnitt, gelesene Werte und „erledigt“.`;
+  el.textContent = `Stand: ${z.offen} offen · ${z.angefragt} angefragt · ${z.antwort} Antwort da` + (z.erledigt + z.kein ? ` · ${z.erledigt + z.kein} erledigt (ausgeblendet)` : "");
 }
 // Labor je Werk (Ralph, 10.12.2026: jedes Werk hat sein Labor); leer = Standard-Adresse der Labor-Vorlage
 function laborFuer(werk) {
