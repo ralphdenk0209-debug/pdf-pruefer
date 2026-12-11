@@ -1201,7 +1201,15 @@ async function pbSpeichern() {
 }
 const fundKey = a => [a.seite, a.name, a.regel, a.text].join("|");
 const fundId = (datei, a) => datei + "|" + fundKey(a);
-function fundVon(erg, a) { return pb.funde[fundId(erg.datei, a)]; }
+// Stand gilt auch in einer neuen PDF (Ralph, 11.12.2026): gleicher Lieferant/Werk, gleiche Zeilen-Nr. (E-Nr.) und Regel = derselbe Fund
+const querKey = (gruppe, name, regel) => /^\d/.test(name || "") ? [(gruppe || "").replace(/^Seite \d+ – /, "").replace(/\s+/g, " ").trim(), (String(name).match(/^\d+/) || [""])[0], regel].join("|") : null;
+const unberuehrt = f => f.status === "offen" && (f.verlauf || []).length <= 1;
+const zuletztGeaendert = f => { const v = f.verlauf || []; return v.length ? v[v.length - 1].datum || "" : f.seit || ""; };
+let verweis = {};   // Fund-Schlüssel dieser Datei → Fund aus einer früheren Datei
+function fundVon(erg, a) {
+  const id = fundId(erg.datei, a), f = pb.funde[id], v = verweis[id] && pb.funde[verweis[id]];
+  return v && (!f || unberuehrt(f)) ? v : f;
+}
 function statusVon(erg, a) { const f = fundVon(erg, a); return f && f.status !== "offen" ? f.status : ""; }
 function pbPruefungEintragen(erg) {
   const jetzt = new Date().toISOString();
@@ -1210,6 +1218,21 @@ function pbPruefungEintragen(erg) {
   werkAdressenMerken();
   zustand.werkeDerPdf = erg.werke || [];
   vtWerkeZeigen();
+  // Funde, die schon in einer früheren PDF angefragt/erledigt wurden, übernehmen deren Stand
+  verweis = {};
+  const bekannt = new Map();
+  for (const f of Object.values(pb.funde)) {
+    if (f.datei === erg.datei || f.status === "offen") continue;
+    const k = querKey(f.gruppe, f.name, f.regel); if (!k) continue;
+    const g = bekannt.get(k); if (!g || zuletztGeaendert(f) > zuletztGeaendert(g)) bekannt.set(k, f);
+  }
+  for (const a of erg.abweichungen) {
+    const k = querKey(a.gruppe, a.name, a.regel), alt = k && bekannt.get(k); if (!alt) continue;
+    const id = fundId(erg.datei, a), f = pb.funde[id];
+    if (f && !unberuehrt(f)) continue;   // in dieser Datei schon selbst bearbeitet
+    if (f) delete pb.funde[id];
+    verweis[id] = alt.id;
+  }
   const zeilenNr = n => (String(n || "").match(/^\d+/) || [n])[0];
   const ids = new Set(erg.abweichungen.map(a => fundId(erg.datei, a)));
   for (const a of erg.abweichungen) {
@@ -1221,6 +1244,7 @@ function pbPruefungEintragen(erg) {
     }
   }
   for (const a of erg.abweichungen) {
+    if (verweis[fundId(erg.datei, a)]) continue;
     const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
     if (pb.funde[id]) Object.assign(pb.funde[id], daten);
     else pb.funde[id] = { id, ...daten, status: "offen", nr: "", verteiler: "", seit: jetzt, verlauf: [{ datum: jetzt, was: "gefunden" }] };
@@ -1245,10 +1269,11 @@ async function fundSetzen(f, status, was, extra) {
   await pbSpeichern();
 }
 function zeileAuffrischen(f) {
-  const erg = zustand.erg; if (!erg || erg.datei !== f.datei) return;
+  const erg = zustand.erg; if (!erg) return;
   if (["erledigt", "kein"].includes(f.status) || document.querySelector(".eintrag") === null) { zeigeErgebnis(erg); return; }   // erledigt: oben ausblenden
-  if (!document.querySelector(`.eintrag[data-nr="${erg.abweichungen.findIndex(a => fundId(erg.datei, a) === f.id)}"]`)) { zeigeErgebnis(erg); return; }   // wieder offen: oben einblenden
-  const nr = erg.abweichungen.findIndex(a => fundId(erg.datei, a) === f.id);
+  const nr = erg.abweichungen.findIndex(a => fundVon(erg, a) === f);
+  if (nr < 0) return;
+  if (!document.querySelector(`.eintrag[data-nr="${nr}"]`)) { zeigeErgebnis(erg); return; }   // wieder offen: oben einblenden
   const el = document.querySelector(`.eintrag[data-nr="${nr}"]`); if (!el) return;
   el.classList.remove("st-angefragt", "st-antwort", "st-erledigt", "st-kein");
   if (f.status !== "offen") el.classList.add("st-" + f.status);
