@@ -1275,6 +1275,20 @@ async function pbRecht(h, fragen) {
   catch (e) { return false; }
 }
 async function pbHandleLesen(h) { try { return pbAusText(await (await h.getFile()).text()); } catch (e) { return null; } }
+// Zwei Fassungen des Prüfbuchs zusammenführen: kein Fund und kein Status geht verloren.
+// Je Fund gewinnt die Fassung mit mehr Verlauf (bei Gleichstand die zuletzt geänderte); Einstellungen von der neueren Fassung.
+function pbMischen(a, b) {
+  if (!a) return b; if (!b) return a;
+  const neuer = (a.geaendert || "") >= (b.geaendert || "") ? a : b, aelter = neuer === a ? b : a;
+  const zuletzt = f => { const v = f.verlauf || []; return v.length ? v[v.length - 1].datum || "" : f.seit || ""; };
+  const m = { ...aelter, ...neuer, funde: { ...(aelter.funde || {}) }, dateien: { ...(aelter.dateien || {}), ...(neuer.dateien || {}) },
+              labore: neuer.labore || aelter.labore || {}, naechsteNr: Math.max(a.naechsteNr || 1, b.naechsteNr || 1) };
+  for (const [id, f] of Object.entries(neuer.funde || {})) {
+    const g = m.funde[id], lf = (f.verlauf || []).length, lg = g ? (g.verlauf || []).length : -1;
+    if (!g || lf > lg || (lf === lg && zuletzt(f) >= zuletzt(g))) m.funde[id] = f;
+  }
+  return m;
+}
 function pbUebernehmen(f) { pb = f; try { localStorage.setItem("pdfpruefer.pruefbuch", JSON.stringify(pb)); } catch (e) {} }
 // Prüfbuch-Datei verbinden; die neuere Fassung (Datei oder Browser) gilt
 async function pbVerbinden(fragen) {
@@ -1282,13 +1296,14 @@ async function pbVerbinden(fragen) {
   pbZugriff.ok = !!h && await pbRecht(h, fragen);
   if (pbZugriff.ok) {
     const f = await pbHandleLesen(h);
-    if (f && (f.geaendert || "") >= (pb.geaendert || "")) pbUebernehmen(f); else await pbSpeichern();
+    if (f) pbUebernehmen(pbMischen(f, pb));
+    await pbSpeichern();
   }
   // früheres Prüfbuch im PDF-Ordner (Fassung vom 10.12.) einmal übernehmen, wenn es neuer ist
   try {
     if (zustand.ordner && (await zustand.ordner.queryPermission({ mode: "read" })) === "granted") {
       const alt = pbAusText(await (await (await zustand.ordner.getFileHandle(PB_ALT)).getFile()).text());
-      if (alt && (alt.geaendert || "") > (pb.geaendert || "")) { pbUebernehmen(alt); await pbSpeichern(); }
+      if (alt && (alt.geaendert || "") > (pb.geaendert || "")) { pbUebernehmen(pbMischen(alt, pb)); await pbSpeichern(); }
     }
   } catch (e) {}
   pbAnzeigen(); vtFuellen();
@@ -1298,7 +1313,7 @@ async function pbAnlegen() {
   if (!window.showSaveFilePicker) { alert("Dieser Browser kann keine Datei anlegen. Bitte Edge oder Chrome nehmen."); return; }
   let h; try { h = await window.showSaveFilePicker({ suggestedName: PB_NAME, startIn: "desktop", types: PB_TYPEN }); } catch (e) { return; }
   const vorhanden = await pbHandleLesen(h);   // eine vorhandene Datei überschreiben wir nicht blind
-  if (vorhanden && (vorhanden.geaendert || "") > (pb.geaendert || "")) pbUebernehmen(vorhanden);
+  if (vorhanden) pbUebernehmen(pbMischen(vorhanden, pb));
   pbZugriff.handle = h; await merke("pbdatei", h); await pbVerbinden(true);
 }
 async function pbOeffnen() {
@@ -1306,7 +1321,7 @@ async function pbOeffnen() {
   let h; try { [h] = await window.showOpenFilePicker({ startIn: "desktop", types: PB_TYPEN }); } catch (e) { return; }
   const f = await pbHandleLesen(h);
   if (!f) { alert("Das ist kein Prüfbuch."); return; }
-  pbUebernehmen(f); pbZugriff.handle = h; await merke("pbdatei", h); await pbVerbinden(true);
+  pbUebernehmen(pbMischen(f, pb)); pbZugriff.handle = h; await merke("pbdatei", h); await pbVerbinden(true);
 }
 let pbKette = Promise.resolve();
 async function pbSpeichern() {
@@ -1333,6 +1348,16 @@ function pbPruefungEintragen(erg) {
   werkAdressenMerken();
   zustand.werkeDerPdf = erg.werke || [];
   vtWerkeZeigen();
+  const zeilenNr = n => (String(n || "").match(/^\d+/) || [n])[0];
+  const ids = new Set(erg.abweichungen.map(a => fundId(erg.datei, a)));
+  for (const a of erg.abweichungen) {
+    const id = fundId(erg.datei, a);
+    if (!pb.funde[id]) {   // gleicher Fund mit anderem Schlüssel (gleiche Datei, Seite, Zeilen-Nr. und Regel) übernimmt seinen Stand
+      const alt = Object.values(pb.funde).find(f => f.datei === erg.datei && f.seite === a.seite && f.regel === a.regel &&
+        zeilenNr(f.name) === zeilenNr(a.name) && !ids.has(f.id) && f.status !== "offen");
+      if (alt) { delete pb.funde[alt.id]; alt.id = id; pb.funde[id] = alt; }
+    }
+  }
   for (const a of erg.abweichungen) {
     const id = fundId(erg.datei, a), daten = { datei: erg.datei, seite: a.seite, gruppe: a.gruppe, name: a.name, regel: a.regel, text: a.text, art: a.art };
     if (pb.funde[id]) Object.assign(pb.funde[id], daten);
